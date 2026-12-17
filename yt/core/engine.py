@@ -159,6 +159,8 @@ class GenericScene(MovingCameraScene):
             elapsed += self.render_cloud_vpc(available_time, safe_height, safe_center_y)
         elif layout == "timeline":
             elapsed += self.render_timeline(available_time, safe_height, safe_center_y)
+        elif layout == "screenshot":
+            elapsed += self.render_screenshot(available_time, safe_height, safe_center_y)
         if footer_mob:
             self.play(FadeIn(footer_mob, shift=UP * 0.15), run_time=0.8)
             elapsed += 0.8
@@ -767,4 +769,81 @@ class GenericScene(MovingCameraScene):
             txt = Text(textwrap.fill(ev["label"], width=16), font_size=13, weight=BOLD, color=WHITE).move_to(bar.get_center())
             self.play(FadeIn(VGroup(bar, txt), scale=0.9), run_time=0.8)
             t += 0.8
+        return t
+
+    def render_screenshot(self, available_time, safe_height, safe_center_y):
+        img_path = self.data.get("image_path", "")
+        if not img_path or not os.path.exists(img_path):
+            err = Text(f"Missing screenshot: {img_path}", font_size=24, color="#EF4444").move_to([0, safe_center_y, 0])
+            self.play(FadeIn(err), run_time=0.8)
+            return 0.8
+
+        raw_img = ImageMobject(img_path)
+        max_img_h = safe_height * 0.84
+        max_img_w = 11.6
+        if raw_img.width > max_img_w:
+            raw_img.scale_to_fit_width(max_img_w)
+        if raw_img.height > max_img_h:
+            raw_img.scale_to_fit_height(max_img_h)
+
+        # Sleek macOS/browser window frame around the screenshot
+        bar_h = 0.36
+        frame = RoundedRectangle(
+            corner_radius=0.14,
+            width=raw_img.width + 0.16,
+            height=raw_img.height + bar_h + 0.12,
+            color="#334155",
+            fill_color="#1E293B",
+            fill_opacity=1.0,
+            stroke_width=2.2,
+        )
+        dots = VGroup(
+            Dot(color="#EF4444", radius=0.06),
+            Dot(color="#FACC15", radius=0.06),
+            Dot(color="#22C55E", radius=0.06),
+        ).arrange(RIGHT, buff=0.1)
+
+        url_txt = Text(self.data.get("window_title", os.path.basename(img_path)), font="Monospace", font_size=13, color="#94A3B8")
+        window_grp = VGroup(frame, dots, url_txt)
+        window_grp.move_to([0, safe_center_y, 0])
+
+        dots.move_to(frame.get_top() + DOWN * (bar_h / 2) + LEFT * (frame.width / 2 - 0.55))
+        url_txt.move_to(frame.get_top() + DOWN * (bar_h / 2))
+        raw_img.move_to(frame.get_bottom() + UP * (raw_img.height / 2 + 0.08))
+
+        self.play(FadeIn(frame), FadeIn(dots), FadeIn(url_txt), FadeIn(raw_img, scale=0.96), run_time=1.2)
+        t = 1.2
+
+        # Optional glowing callout boxes over specific areas of the screenshot
+        # Coordinates (x, y) are normalized from -1.0 to +1.0 relative to the screenshot center
+        highlights = self.data.get("highlights", [])
+        if highlights:
+            step_budget = max(1.0, (available_time - t) / len(highlights))
+            for hl in highlights:
+                cx = raw_img.get_center()[0] + hl.get("x", 0.0) * (raw_img.width / 2.0)
+                cy = raw_img.get_center()[1] + hl.get("y", 0.0) * (raw_img.height / 2.0)
+                hw = hl.get("w", 0.35) * raw_img.width
+                hh = hl.get("h", 0.18) * raw_img.height
+
+                rect = RoundedRectangle(
+                    corner_radius=0.08, width=hw, height=hh,
+                    color="#FACC15", fill_color="#FACC15", fill_opacity=0.15, stroke_width=3.5
+                ).move_to([cx, cy, 0])
+
+                anims = [Create(rect)]
+                if hl.get("label"):
+                    lbl = Text(hl["label"], font_size=15, weight=BOLD, color="#0F172A")
+                    pill = RoundedRectangle(
+                        corner_radius=0.08, width=lbl.width + 0.28, height=lbl.height + 0.14,
+                        color="#FACC15", fill_color="#FACC15", fill_opacity=1.0, stroke_width=0
+                    )
+                    lbl.move_to(pill.get_center())
+                    badge = VGroup(pill, lbl).next_to(rect, UP if cy < raw_img.get_center()[1] else DOWN, buff=0.1)
+                    anims.append(FadeIn(badge, scale=0.9))
+
+                self.play(*anims, run_time=0.8)
+                pause = min(1.5, max(0.3, step_budget - 0.8))
+                self.wait(pause)
+                t += 0.8 + pause
+
         return t
