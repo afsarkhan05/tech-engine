@@ -3,6 +3,7 @@
   "channel_name": "SystemDesignHub",
   "voice": "en-US-AndrewMultilingualNeural",
   "speech_rate": "+5%",
+  "tts": "kokoro",
   "scene_pad": 0.6,
   "subtitles": true,
   "include_outro": true,
