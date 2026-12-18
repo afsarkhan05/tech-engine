@@ -1,3 +1,5 @@
 manim==0.22.1
 edge-tts==7.4.2
 mutagen
+faster-whisper
+av==18.1.1
