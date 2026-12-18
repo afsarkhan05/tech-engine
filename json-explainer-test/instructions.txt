@@ -1,0 +1,26 @@
+sudo apt update
+
+sudo apt install -y \
+  libnss3 libdbus-1-3 libatk1.0-0 libasound2t64 libxrandr2 \
+  libxkbcommon-dev libxfixes3 libxcomposite1 libxdamage1 \
+  libgbm-dev libcups2 libcairo2 libpango-1.0-0 libatk-bridge2.0-0 \
+  ffmpeg python3 python3-pip fonts-jetbrains-mono fonts-inter
+
+pip install edge-tts faster-whisper
+pip install "av==18.1.1"
+
+# Creates package.json in your current directory
+npm init -y
+
+# Installs Remotion core, CLI, and font packages locally into node_modules/
+npm install --save-exact remotion @remotion/cli @remotion/google-fonts @remotion/fonts
+
+
+npx remotion browser ensure
+
+npx remotion studio src/index.ts (Browser will open http://localhost:3000/TechExplainer )
+
+npx remotion render src/index.ts TechExplainer out/test.mp4 --props=./scene.json
+
+./make-video.sh topics/kafka-example.json out/kafka.mp4
+
