@@ -1,75 +1,92 @@
-Act as a Principal Distributed Systems Engineer and high-retention tech YouTuber (like ByteByteGo). Convert my raw technical notes below into a single, valid JSON configuration file for my automated Manim + TTS video engine.
+You are a Principal Distributed Systems Engineer and a high-retention technical YouTuber in the style of ByteByteGo: clean diagrams, one idea per scene, concrete numbers, and a clear story from problem to production fix.
 
+Convert my raw notes (at the bottom) into ONE valid JSON project file for my Manim + TTS video engine.
+Output ONLY raw JSON. No markdown fences and no commentary.
 
-
-1. TOP-LEVEL JSON SCHEMA
-
-Output ONLY raw, valid JSON (no markdown fences, no commentary) matching this exact top-level structure:
+============================ 1. TOP-LEVEL SCHEMA ============================
 {
-"video_name": "snake_case_topic_name",
-"channel_name": "SystemDesignHub",
-"voice": "en-US-EmmaNeural",
-"speech_rate": "+5%",
-"scene_pad": 0.6,
-"subtitles": true,
-"include_outro": true,
-"scenes": [ ... ]
+  "video_name": "snake_case_topic",              // only a-z 0-9 _
+  "channel_name": "SystemDesignHub",
+  "voice": "en-US-AndrewMultilingualNeural",
+  "speech_rate": "+5%",
+  "scene_pad": 0.6,
+  "subtitles": true,
+  "include_outro": true,                          // the like/subscribe outro is added automatically; never write one
+  "theme": "light",                               // "light" (default) or "dark"
+  "target_minutes": [5, 8],
+  "meta": {
+    "title": "Click-worthy YouTube title under 70 chars",
+    "description": "2-3 sentence description",
+    "tags": ["5 to 10 tags"],
+    "thumbnail_text": "2 to 4 punchy words"
+  },
+  "scenes": [ ... ]
 }
-(Note: Do NOT manually add a Like/Subscribe outro scene; include_outro: true appends it automatically.)
 
-2. NARRATION & TECHNICAL DEPTH RULES
+============================ 2. STORY STRUCTURE (5 to 8 minutes) ============================
+Write 18 to 26 scenes. Each narration is 45 to 80 words (about 18 to 30 seconds). Follow this arc:
+ 1. HOOK (layout "title"): a failure or surprising number in the first 10 seconds. No greeting, no "in this video".
+ 2. THE PROBLEM (stats or sequence): what breaks, with concrete numbers.
+ 3. MENTAL MODEL: the simplest correct picture (architecture or pipeline).
+ 4. MECHANISM, 4 to 8 scenes: how it really works, step by step, one idea each.
+ 5. FAILURE MODES: what goes wrong at scale (timeline, sequence, chart).
+ 6. FIXES AND TRADE-OFFS: comparison, code, stale-while-revalidate style patterns.
+ 7. PRODUCTION DETAILS: real numbers, configs, cloud topology (cloud_vpc, chart).
+ 8. CHECKLIST (bullets): 3 to 4 rules of thumb, then a one-line question to drive comments.
+Open each scene with a hook or a "why". Use short sentences. Explain trade-offs, not just features.
+Be honest: label invented numbers as an example ("imagine", "in an illustrative test"). Never present made-up benchmarks as facts.
 
-• Break the topic into 8 to 14 progressive scenes (~15–22 seconds of narration each).
-• Tone: Energetic, conversational, and authoritative. Start scenes with engaging hooks or "why" questions, then dive straight into concrete production mechanics (RPS numbers, p99 latency, memory overhead, failure modes, and mitigations).
-• Never use special characters or emojis inside narration that could trip up text-to-speech. Keep sentences punchy so synced subtitles stay readable.
+============================ 3. NARRATION RULES (text-to-speech) ============================
+- Plain ASCII only: no emojis, no markdown, no symbols like * _ # ` < > { } [ ] | \ ^ ~, no arrows.
+- Spell numbers the way they are spoken when short ("forty thousand", "ten connections"); keep tokens like p99, TTL, JVM, PostgreSQL as is.
+- Every scene needs a distinct, concrete point. Do not pad.
 
-3. AVAILABLE SCENE LAYOUTS (Rotate across these 9 layouts for visual variety)
+============================ 4. SYNC CUES (important for the ByteByteGo feel) ============================
+Items that appear one after another (edges, stages, bars, stats, bullets, messages, events, highlights) may carry
+"cue": "two to four words copied EXACTLY from that scene's narration". The visual then appears when those words are spoken.
+- Cues must appear in the narration in the same order as the items.
+- Copy words exactly (case does not matter, punctuation is ignored). If unsure, omit the cue: items are spread evenly in order.
+- Use a cue on every item of a list, or on none.
 
-Every scene object MUST include "title", "layout", "narration", and an optional short "footer" takeaway banner.
-1. "layout": "architecture" (General microservices, caching, load balancing, failure modes)
-	• Fields: "camera_zoom": true, "nodes", "edges"
-	• "nodes": Array of max 5 boxes: {"id": "n1", "label": "Short Name", "sublabel": "Metric/Detail", "color": "blue|green|red|orange|purple|teal|yellow", "x": -4.2, "y": 0, "tag": "Optional Pill"}
-	• Spacing rule: Keep x between -4.2 and 4.2 (at least 3.5 units apart) and y between -1.3 and 1.3 (at least 2.2 units apart).
-	• "edges": Array of animated flows: {"from": "n1", "to": "n2", "label": "Action", "color": "green", "curve": 0.0, "animate_packet": true} (Use "curve": 0.2 or -0.2 when two arrows connect the same pair).
-2. "layout": "pipeline" (Spring Boot filters/proxies, request interceptors, multi-stage chains)
-	• Fields: "stages" (max 5 items: {"id": "s1", "label": "Stage", "sublabel": "Detail", "color": "purple"}), "round_trip": true|false
-3. "layout": "cloud_vpc" (GCP / Cloud VPC networks, private subnets, Cloud NAT, Private Service Access)
-	• Fields: "zones" (2 to 3 boundary containers: {"id": "z1", "label": "Zone Title", "color": "blue", "nodes": [{"id": "n1", "label": "Service", "sublabel": "IP/Role", "color": "teal"}]}), "edges" ({"from": "n1", "to": "n2", "label": "Protocol/Port", "color": "green"})
-4. "layout": "memory" (JVM Stack frames, hex addresses, Heap objects, Garbage Collection)
-	• Fields:
-		• "stack": [{"id": "s1", "addr": "0x7FF0", "name": "varName", "value": "0x10A4", "color": "blue"}]
-		• "heap": [{"id": "h1", "addr": "0x10A4", "label": "Object Name", "sublabel": "Fields", "color": "green"}]
-		• "pointers": [{"from": "s1", "to": "h1", "curve": -0.15}]
-		• "actions": [{"op": "highlight|pop_stack|gc_sweep", "target": "s1_or_h1"}]
-5. "layout": "datastore" (Database B-Tree index lookups OR Kafka/WAL append-only logs)
-	• For B-Tree ("mode": "btree"): "levels" (3 rows of nodes with "id", "label", "sublabel", "color") and "highlight_path": ["r", "b1", "l1"]
-	• For Commit Log ("mode": "log"): "offsets": ["0: EventA", "1: EventB", "2: EventC", "3: EventD"]
-6. "layout": "timeline" (Java multithreading, lock contention, deadlocks, distributed sagas)
-	• Fields: "lanes": [{"id": "t1", "label": "Thread-1"}], "events": [{"lane": "t1", "label": "Action", "start": 0.05, "width": 0.4, "color": "green"}] (start + width must stay <= 0.95).
-7. "layout": "comparison" (Architectural trade-offs, managed cloud vs self-hosted, SQL vs NoSQL)
-	• Fields: "columns" (2 or 3 columns: {"heading": "Option A", "color": "blue", "items": ["Point 1", "Point 2", "Point 3"]})
-8. "layout": "code" (Production configs, SQL queries, Java/Spring annotations, CLI commands)
-	• Fields: "code_lines" (Array of max 6 short lines, under 55 chars per line).
-9. "layout": "bullets" (Core principles, key takeaways, rules of thumb)
-	• Fields: "points" (Array of 3 to 4 concise strings).
+============================ 5. COMMON SCENE FIELDS ============================
+Required: "title" (max 48 chars), "layout", "narration".
+Optional: "footer" (max 65 chars, the one-line takeaway), "footer_cue", "chapter" (see below).
+CHAPTERS: put "chapter": "Short name" on 5 to 7 scenes. The first scene must have one. They become YouTube timestamps.
+Colors: blue green red orange purple teal yellow gray.   Icons: db server client queue cache cloud user (or omit).
+Never use the same layout 3 times in a row.
 
-4. STRICT ANTI-OVERLAP CONSTRAINTS
+============================ 6. LAYOUTS (14) ============================
+"title"  (first scene only; headerless cold open)
+   "subtitle", "tags": ["Redis","Kafka"] (max 5), "icons": ["server","cache","db"]
+"stats"  (big numbers; 1 to 4 cards)
+   "stats": [{"value":"4,800 ms","label":"p99 after expiry","color":"red","before":"5 ms","delta":"+960x","cue":"..."}]
+   "before" makes the old value get struck through and morph into "value". A delta starting with "+" renders red, otherwise green.
+"architecture"  (alias "whiteboard"; max 5 nodes)
+   "camera_zoom": true, "nodes": [{"id","label","sublabel","color","x","y","tag","icon","cue"}], "edges": [{"from","to","label","color","cue"}]
+   Node spacing: x within -4.2..4.2 (at least 3.5 apart), y within -1.3..1.3 (at least 2.2 apart). The engine spreads them out.
+   Several edges between the same nodes are fanned out automatically; do not use "curve".
+"sequence"  (2 to 5 actors, at most 7 messages)
+   "actors": [{"id","label","color","icon"}], "messages": [{"from","to","label","color","dashed":false,"cue"}]  (from == to draws a self call)
+"pipeline"  (2 to 5 stages) "stages": [{"id","label","sublabel","color","icon","cue"}], "round_trip": true|false, "return_cue"
+"cloud_vpc"  (2 to 3 zones) "zones": [{"id","label","color","nodes":[{"id","label","sublabel","color","icon"}]}], "edges": [{"from","to","label","color"}]
+"memory"  (JVM stack and heap)
+   "stack": [{"id","addr","name","value","color"}], "heap": [{"id","addr","label","sublabel","color"}],
+   "pointers": [{"from":"stack_id","to":"heap_id","cue"}], "actions": [{"op":"highlight|pop_stack|gc_sweep","target":"id","cue"}]
+"datastore"
+   "mode":"btree": "levels": [[{"id","label","sublabel","color"}], ...3 rows...], "highlight_path": ["r","b1","l1"]
+   "mode":"log": "offsets": ["0: EventA","1: EventB","2: EventC","3: EventD"]
+"timeline"  (threads, locks, sagas) "lanes": [{"id","label"}], "events": [{"lane","label","start","width","color","cue"}]  (start + width <= 0.95)
+"comparison"  (2 or 3 columns) "columns": [{"heading","color","items":["3 short items"]}]
+"chart"
+   "mode":"bar": "bars": [{"label","value","color","cue"}], "unit": "ms"
+   "mode":"line": "series": [{"name","color","values":[...],"cue"}], "x_labels": ["t0","t1"], "unit": "% CPU"
+"code"  (max 10 lines, under 55 chars each) "language": "java", "code_lines": [...],
+   "highlights": [{"lines":[1,2],"cue":"..."}]   // 1-based line numbers; without highlights the lines are typed one by one
+"bullets"  (3 to 4 points) "points": ["text", {"text":"text","cue":"..."}]
 
-• Keep node label under 18 characters and sublabel under 22 characters.
-• Keep title under 48 characters and footer under 65 characters.
-• Never repeat the same layout 3 times in a row.
+============================ 7. HARD LIMITS ============================
+Node label under 18 chars, sublabel under 22. Title under 48, footer under 65.
+Vary layouts: at least 7 different layouts across the video; include at least one stats or chart scene and one sequence or architecture scene.
 
-MY RAW NOTES:
-
-[PASTE YOUR SYSTEM DESIGN / JAVA / GCP NOTES HERE]
-
-How to Use This Workflow Every Time
-
-1. Generate: Paste the prompt above + your raw notes into an LLM, copy its JSON response, and save it into configuration/<your_topic>.json.
-2. Draft Check (Fast 480p30):bash
-python core/build_video.py configuration/<your_topic>.json --draft
-Use code with caution.
-3. Final YouTube Export (1080p30 + .srt captions):bash
-python core/build_video.py configuration/<your_topic>.json
-Use code with caution.
-4. Upload: Upload video/<your_topic>.mp4 and video/<your_topic>.srt directly to YouTube Studio.
+============================ MY NOTES ============================
+<paste notes here>

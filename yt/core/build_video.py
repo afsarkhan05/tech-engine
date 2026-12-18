@@ -1,237 +1,258 @@
-import asyncio
+#!/usr/bin/env python3
+"""Build a video from a project JSON.
+
+    python core/build_video.py configuration/<topic>.json            # final 1080p30
+    python core/build_video.py configuration/<topic>.json --draft    # fast 480p
+    python core/build_video.py configuration/<topic>.json --validate-only
+    python core/build_video.py configuration/<topic>.json --draft --no-tts   # silent placeholder audio
+
+Pipeline: validate -> TTS (cached, word timings) -> render each scene with Manim (parallel, cached)
+-> measure real durations -> captions + chapters -> one final mux (voice, ducked music, loudnorm, subs).
+"""
+import argparse
+import copy
+import glob
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
-import re
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
-def format_srt_time(seconds):
-    ms = int(round((seconds - int(seconds)) * 1000))
-    s = int(seconds) % 60
-    m = (int(seconds) // 60) % 60
-    h = int(seconds) // 3600
-    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)                      # the yt/ folder
+sys.path.insert(0, HERE)
 
-def generate_srt(scenes, durations, scene_pad, srt_path):
-    entries = []
-    cursor = 0.0
-    idx = 1
-    for s_idx, scene in enumerate(scenes, start=1):
-        sid = f"scene_{s_idx}"
-        audio_dur = durations.get(sid, 5.0)
-        total_scene_dur = audio_dur + float(scene_pad)
-        narration = scene.get("narration", "").strip()
-        chunks = [c.strip() for c in re.split(r'(?<=[.!?])\s+', narration) if c.strip()]
-        if not chunks:
-            chunks = [narration] if narration else []
+from vidlib import captions, schema, tts  # noqa: E402
+from vidlib.media import probe_duration, run  # noqa: E402
 
-        total_chars = sum(len(c) for c in chunks) or 1
-        t = cursor
-        for chunk in chunks:
-            seg_dur = audio_dur * (len(chunk) / total_chars)
-            start_ts = format_srt_time(t)
-            end_ts = format_srt_time(t + seg_dur)
-            entries.append(f"{idx}\n{start_ts} --> {end_ts}\n{chunk}\n")
-            t += seg_dur
-            idx += 1
-        cursor += total_scene_dur
+OUTRO_TEXT = ("If this breakdown helped you, hit like, subscribe to {ch} for more deep dives, "
+              "and share it with your engineering team.")
 
-    with open(srt_path, "w", encoding="utf-8") as sf:
-        sf.write("\n".join(entries))
-    print(f"[Captions] Exported YouTube SEO subtitles to {srt_path}")
 
-import edge_tts
-from edge_tts.exceptions import IncompleteAudio, NoAudioReceived
-from mutagen.mp3 import MP3
+def log(msg):
+    print(msg, flush=True)
 
-DEFAULT_VOICES = [
-    "en-US-BrianNeural",
-    "en-US-AndrewMultilingualNeural",
-    "en-US-GuyNeural",
-    "en-US-ChristopherNeural",
-]
 
-async def generate_audio_edge(scenes, build_dir, speech_rate="+5%", custom_voice=None):
-    durations = {}
-    voices = [custom_voice] + DEFAULT_VOICES if custom_voice else DEFAULT_VOICES
-    for idx, scene in enumerate(scenes, start=1):
-        sid = f"scene_{idx}"
-        mp3_path = os.path.join(build_dir, f"{sid}.mp3")
-        success = False
-        narration = scene["narration"].replace(". ", "... ")
-        for voice in voices:
-            try:
-                communicate = edge_tts.Communicate(
-                    narration, voice, rate=speech_rate, max_retries=4, retry_delay=2.0
-                )
-                await communicate.save(mp3_path)
-                success = True
-                break
-            except (NoAudioReceived, IncompleteAudio) as e:
-                print(f"[Warn] Voice {voice} dropped ({e}). Trying next...")
-                await asyncio.sleep(2.0)
-        if not success:
-            raise RuntimeError(f"All Edge-TTS voices failed for {sid}.")
-        durations[sid] = round(MP3(mp3_path).info.length, 2)
-        print(f"[Audio] {sid}: {durations[sid]}s")
-        await asyncio.sleep(1.2)
-    return durations, ".mp3"
+def code_hash():
+    h = hashlib.sha1()
+    files = [os.path.join(HERE, "engine.py")] + sorted(glob.glob(os.path.join(HERE, "vidlib", "**", "*.py"), recursive=True))
+    for f in files:
+        if os.path.basename(f) in ("schema.py", "tts.py", "captions.py", "media.py"):
+            continue  # not used while rendering
+        with open(f, "rb") as fh:
+            h.update(fh.read())
+    return h.hexdigest()[:12]
 
-def generate_audio_kokoro(scenes, build_dir, speed=1.0, voice="af_heart"):
-    import soundfile as sf
-    from kokoro_onnx import Kokoro
-    kokoro = Kokoro("kokoro-v1.0.onnx", "voices-v1.0.bin")
-    durations = {}
-    for idx, scene in enumerate(scenes, start=1):
-        sid = f"scene_{idx}"
-        wav_path = os.path.join(build_dir, f"{sid}.wav")
-        narration = scene["narration"].replace(". ", "... ")
-        samples, sample_rate = kokoro.create(narration, voice=voice, speed=speed, lang="en-us")
-        sf.write(wav_path, samples, sample_rate)
-        durations[sid] = round(len(samples) / sample_rate, 2)
-        print(f"[Audio - Kokoro] {sid}: {durations[sid]}s")
-    return durations, ".wav"
 
-def generate_audio(scenes, build_dir, speech_rate="+5%", kokoro_speed=1.0, custom_voice=None):
-    os.makedirs(build_dir, exist_ok=True)
-    if os.path.exists("kokoro-v1.0.onnx") and os.path.exists("voices-v1.0.bin"):
-        k_voice = custom_voice if custom_voice and custom_voice.startswith(("af_", "bf_")) else "af_heart"
-        durations, ext = generate_audio_kokoro(scenes, build_dir, speed=kokoro_speed, voice=k_voice)
+def render_scene(idx, project, timing, build_dir, quality, pad, env_base, code_key, use_cache):
+    sid = f"scene_{idx}"
+    scene = project["scenes"][idx - 1]
+    key = hashlib.sha1(json.dumps(
+        [scene, timing, project.get("theme"), quality, idx, len(project["scenes"]), pad,
+         project.get("subtitles", False), code_key], sort_keys=True).encode()).hexdigest()[:16]
+    scenes_dir = os.path.join(build_dir, "scenes")
+    os.makedirs(scenes_dir, exist_ok=True)
+    cached = os.path.join(scenes_dir, f"{sid}_{key}.mp4")
+    if use_cache and os.path.exists(cached):
+        return idx, cached, True, 0.0
+    media_dir = os.path.join(build_dir, "media", sid)
+    shutil.rmtree(media_dir, ignore_errors=True)
+    env = dict(env_base, SCENE_INDEX=str(idx))
+    t0 = time.time()
+    cmd = [sys.executable, "-m", "manim", quality, "--fps", "30", "--media_dir", media_dir, "-o", sid,
+           "--disable_caching", "--progress_bar", "none", "-v", "WARNING", os.path.join(HERE, "engine.py"), "GenericScene"]
+    res = subprocess.run(cmd, env=env, capture_output=True, text=True, cwd=ROOT)
+    out = glob.glob(os.path.join(media_dir, "videos", "engine", "*", f"{sid}.mp4"))
+    if res.returncode != 0 or not out:
+        tail = "\n".join((res.stdout + "\n" + res.stderr).strip().splitlines()[-40:])
+        raise RuntimeError(f"Manim failed for {sid} ({scene.get('layout')}: {scene.get('title')}):\n{tail}")
+    for old in glob.glob(os.path.join(scenes_dir, f"{sid}_*.mp4")):
+        os.remove(old)
+    shutil.move(out[0], cached)
+    shutil.rmtree(media_dir, ignore_errors=True)
+    for line in (res.stdout + res.stderr).splitlines():
+        if "[Warn]" in line:
+            log(line.strip())
+    return idx, cached, False, time.time() - t0
+
+
+def build_master_audio(audio_files, video_durs, out_path):
+    """Pad every scene's audio to its video length, then join them into one track (no AAC seams)."""
+    cmd, chains = ["ffmpeg", "-y"], []
+    for i, (f, d) in enumerate(zip(audio_files, video_durs)):
+        cmd += ["-i", f]
+        chains.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=stereo,apad=whole_dur={d:.3f},atrim=0:{d:.3f}[a{i}]")
+    join = "".join(f"[a{i}]" for i in range(len(audio_files))) + f"concat=n={len(audio_files)}:v=0:a=1[voice]"
+    cmd += ["-filter_complex", ";".join(chains + [join]), "-map", "[voice]", out_path]
+    run(cmd)
+
+
+def ff_escape(path):
+    return path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+
+def final_mux(raw_video, voice_wav, srt_path, project, out_path, music_path):
+    burn = bool(project.get("subtitles", False))
+    cmd = ["ffmpeg", "-y", "-i", raw_video, "-i", voice_wav]
+    fc = []
+    if music_path:
+        cmd += ["-stream_loop", "-1", "-i", music_path]
+        fc += ["[1:a]asplit=2[v1][v2]",
+               "[2:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.16[m]",
+               "[m][v1]sidechaincompress=threshold=0.02:ratio=10:attack=15:release=350[duck]",
+               "[v2][duck]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[mix]"]
     else:
-        durations, ext = asyncio.run(
-            generate_audio_edge(scenes, build_dir, speech_rate=speech_rate, custom_voice=custom_voice)
-        )
-    with open(os.path.join(build_dir, "durations.json"), "w") as f:
-        json.dump(durations, f)
-    return durations, ext
+        fc += ["[1:a]anull[mix]"]
+    fc += ["[mix]loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[aout]"]
+    maps = ["-map", "[aout]"]
+    if burn:
+        style = ("FontName=DejaVu Sans,FontSize=16,Bold=1,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
+                 "BackColour=&H99000000,BorderStyle=3,Outline=1,Shadow=0,MarginV=18")
+        fc += [f"[0:v]subtitles=filename='{ff_escape(os.path.abspath(srt_path))}':force_style='{style}'[v]"]
+        maps += ["-map", "[v]", "-c:v", "libx264", "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p"]
+    else:
+        maps += ["-map", "0:v", "-c:v", "copy"]
+    cmd += ["-filter_complex", ";".join(fc)] + maps + ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out_path]
+    run(cmd)
 
-def build(project_path, quality="-qh"):
+
+def write_description(project, chap, path):
+    meta = project.get("meta", {})
+    lines = []
+    if meta.get("title"):
+        lines += [f"TITLE: {meta['title']}", ""]
+    if meta.get("description"):
+        lines += [meta["description"], ""]
+    if chap:
+        lines += ["Chapters:"] + [f"{captions.fmt_chapter_time(t)} {title}" for t, title in chap] + [""]
+    if meta.get("tags"):
+        lines += ["Tags: " + ", ".join(meta["tags"])]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def build(project_path, draft=False, no_tts=False, jobs=None, use_cache=True, validate_only=False, skip_thumb=False):
     with open(project_path) as f:
-        project = json.load(f)
+        raw = json.load(f)
 
+    errors, warnings, info = schema.validate_project(raw)
+    for w in warnings:
+        log(f"[Lint]  {w}")
+    if errors:
+        for e in errors:
+            log(f"[ERROR] {e}")
+        log(f"\n{len(errors)} validation error(s); nothing was rendered.")
+        return 2
+    est = info["estimated_seconds"]
+    log(f"[Plan]  {len(raw['scenes'])} scenes, estimated length {int(est // 60)}:{int(est % 60):02d}")
+    if validate_only:
+        return 0
+
+    project = copy.deepcopy(raw)
+    ch = project.get("channel_name", "the channel")
     if project.get("include_outro", True):
-        ch_name = project.get("channel_name", "the channel")
         project["scenes"].append({
-            "title": "Thanks for Watching!",
-            "layout": "outro",
-            "channel_name": ch_name,
-            "narration": f"If this architecture breakdown helped you, hit like, subscribe to {ch_name} for more deep dives, and share it with your engineering team.",
-            "footer": "Drop your next system design topic in the comments!"
+            "title": "Thanks for Watching!", "layout": "outro", "narration": OUTRO_TEXT.format(ch=ch),
+            "footer": "Drop your next topic in the comments", "chapter": None,
         })
+    for s in project["scenes"]:
+        if s["layout"] in ("title", "outro"):
+            s["channel_name"] = ch
 
-    slug = project.get("video_name", "output_video")
-    speech_rate = project.get("speech_rate", "+5%")
-    kokoro_speed = project.get("kokoro_speed", 1.0)
-    scene_pad = str(project.get("scene_pad", 0.6))
-    custom_voice = project.get("voice")
-
-    build_dir = os.path.join("build", slug)
+    slug = project["video_name"]
+    build_dir = os.path.join(ROOT, "build", slug)
+    out_dir = os.path.join(ROOT, "video")
     os.makedirs(build_dir, exist_ok=True)
-    os.makedirs("video", exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)
+    quality = "-ql" if draft else "-qh"
+    pad = float(project.get("scene_pad", 0.6))
 
-    _, audio_ext = generate_audio(
-        project["scenes"], build_dir, speech_rate=speech_rate, kokoro_speed=kokoro_speed, custom_voice=custom_voice
-    )
+    audio, provider = tts.synthesize(project["scenes"], build_dir, project, ROOT,
+                                     provider="none" if no_tts else None, force=not use_cache and False, log=log)
+    log(f"[TTS]   provider: {provider}")
+    resolved = os.path.join(build_dir, "resolved_project.json")
+    with open(resolved, "w") as f:
+        json.dump(project, f)
+    with open(os.path.join(build_dir, "timings.json")) as f:
+        timings = json.load(f)
 
-    resolved_project = os.path.join(build_dir, "resolved_project.json")
-    with open(resolved_project, "w") as rf:
-        json.dump(project, rf)
+    env_base = os.environ.copy()
+    env_base.update(VIDEO_BUILD_DIR=build_dir, VIDEO_PROJECT_FILE=resolved, SCENE_PAD=str(pad))
+    n = len(project["scenes"])
+    jobs = jobs or max(1, min(4, (os.cpu_count() or 2) // 2))
+    ck = code_hash()
+    log(f"[Video] rendering {n} scenes ({'draft 480p' if draft else '1080p'}, {jobs} parallel)...")
+    scene_files = {}
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futs = [pool.submit(render_scene, i, project, timings[f"scene_{i}"], build_dir, quality, pad, env_base, ck, use_cache)
+                for i in range(1, n + 1)]
+        for fut in as_completed(futs):
+            idx, path, cached, secs = fut.result()
+            scene_files[idx] = path
+            log(f"[Video] scene_{idx} {'cached' if cached else f'rendered in {secs:.0f}s'}")
 
-    engine_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "engine.py")
-    quality_folder = "480p30" if quality == "-ql" else "1080p30"
-    concat_lines = list()
+    files = [scene_files[i] for i in range(1, n + 1)]
+    vdurs = [probe_duration(p) for p in files]
+    for i, vd in enumerate(vdurs, start=1):
+        want = audio[f"scene_{i}"]["duration"] + pad
+        if vd - want > 0.25:
+            log(f"[Warn]  scene_{i} '{project['scenes'][i - 1]['title']}': animations overran narration by "
+                f"{vd - want:.1f}s (consider fewer steps or longer narration)")
 
-    for idx in range(1, len(project["scenes"]) + 1):
-        sid = f"scene_{idx}"
-        env = os.environ.copy()
-        env["VIDEO_BUILD_DIR"] = os.path.abspath(build_dir)
-        env["VIDEO_PROJECT_FILE"] = os.path.abspath(resolved_project)
-        env["SCENE_INDEX"] = str(idx)
-        env["SCENE_PAD"] = scene_pad
+    concat = os.path.join(build_dir, "concat.txt")
+    with open(concat, "w") as f:
+        f.writelines(f"file '{p}'\n" for p in files)
+    raw_video = os.path.join(build_dir, "raw_concat.mp4")
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat, "-c", "copy", raw_video])
 
-        print(f"[Video] Rendering {sid}...")
-        subprocess.run(
-            ["manim", quality, "--fps", "30", "--media_dir", os.path.join(build_dir, "media"), engine_path, "GenericScene"],
-            env=env, check=True
-        )
+    voice_wav = os.path.join(build_dir, "voice.wav")
+    build_master_audio([audio[f"scene_{i}"]["file"] for i in range(1, n + 1)], vdurs, voice_wav)
 
-        raw_mp4 = os.path.join(build_dir, "media", "videos", "engine", quality_folder, "GenericScene.mp4")
-        audio_path = os.path.join(build_dir, f"{sid}{audio_ext}")
-        merged_mp4 = os.path.join(build_dir, f"{sid}_merged.mp4")
+    starts, t = [], 0.0
+    for d in vdurs:
+        starts.append(t)
+        t += d
+    total = t
+    cues = []
+    for i in range(1, n + 1):
+        cues += captions.caption_cues(audio[f"scene_{i}"]["tokens"], starts[i - 1])
+    srt_path = os.path.join(out_dir, f"{slug}.srt")
+    captions.write_srt(cues, srt_path)
+    chap = captions.chapters(project["scenes"], starts, total)
+    write_description(project, chap, os.path.join(out_dir, f"{slug}_description.txt"))
 
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", raw_mp4, "-i", audio_path, "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", merged_mp4],
-            check=True
-        )
-        concat_lines.append(f"file '{sid}_merged.mp4'\n")
+    music = project.get("bg_music")
+    music = music if music and os.path.exists(os.path.join(ROOT, music)) else None
+    if project.get("bg_music") and not music:
+        log(f"[Warn]  bg_music '{project['bg_music']}' not found; building without music")
+    final = os.path.join(out_dir, f"{slug}{'_draft' if draft else ''}.mp4")
+    final_mux(raw_video, voice_wav, srt_path, project, final, os.path.join(ROOT, music) if music else None)
 
-    concat_file = os.path.join(build_dir, "concat.txt")
-    with open(concat_file, "w") as f:
-        f.writelines(concat_lines)
+    thumb = os.path.join(HERE, "make_thumbnail.py")
+    if not draft and not skip_thumb and os.path.exists(thumb):
+        run([sys.executable, thumb, project_path])
+    log(f"\nDone: {final}  ({int(total // 60)}:{int(total % 60):02d})")
+    log(f"      captions: {srt_path}")
+    if chap:
+        log("      chapters: " + ", ".join(f"{captions.fmt_chapter_time(t)} {n_}" for t, n_ in chap))
+    return 0
 
-    with open(os.path.join(build_dir, "durations.json")) as df:
-        durations = json.load(df)
 
-    srt_output = os.path.join("video", f"{slug}.srt")
-    generate_srt(project["scenes"], durations, scene_pad, srt_output)
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("project", help="path to project JSON")
+    ap.add_argument("--draft", action="store_true", help="fast 480p render")
+    ap.add_argument("--no-tts", action="store_true", help="silent placeholder audio (layout work, no network)")
+    ap.add_argument("--jobs", type=int, default=None, help="parallel Manim renders (default: min(4, cpus/2))")
+    ap.add_argument("--no-cache", action="store_true", help="re-render every scene")
+    ap.add_argument("--validate-only", action="store_true", help="only validate and estimate length")
+    ap.add_argument("--skip-thumbnail", action="store_true")
+    a = ap.parse_args()
+    sys.exit(build(a.project, a.draft, a.no_tts, a.jobs, not a.no_cache, a.validate_only, a.skip_thumbnail))
 
-    raw_concat = os.path.join(build_dir, "raw_concat.mp4")
-    final_output = os.path.join("video", f"{slug}.mp4")
-    subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_file, "-c", "copy", raw_concat],
-        check=True
-    )
-
-    burn_subs = project.get("subtitles", False)
-    srt_escaped = srt_output.replace("\\", "/").replace(":", "\\:")
-    sub_style = "FontName=DejaVu Sans,FontSize=15,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H990F172A,BorderStyle=4,Outline=1,Shadow=0,MarginV=18"
-    vf_filter = f"subtitles='{srt_escaped}':force_style='{sub_style}'" if burn_subs else None
-
-    music_file = project.get("bg_music", "bg_music.mp3")
-    has_music = os.path.exists(music_file)
-
-    if has_music and vf_filter:
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", raw_concat, "-stream_loop", "-1", "-i", music_file,
-                "-vf", vf_filter,
-                "-filter_complex", "[1:a]volume=0.09[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2[aout]",
-                "-map", "0:v", "-map", "[aout]", "-c:v", "libx264", "-crf", "20", "-preset", "fast",
-                "-c:a", "aac", "-b:a", "192k", final_output
-            ],
-            check=True
-        )
-    elif vf_filter:
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", raw_concat,
-                "-vf", vf_filter,
-                "-c:v", "libx264", "-crf", "20", "-preset", "fast",
-                "-c:a", "copy", final_output
-            ],
-            check=True
-        )
-    elif has_music:
-        subprocess.run(
-            [
-                "ffmpeg", "-y", "-i", raw_concat, "-stream_loop", "-1", "-i", music_file,
-                "-filter_complex", "[1:a]volume=0.09[bg];[0:a][bg]amix=inputs=2:duration=first:dropout_transition=2[aout]",
-                "-map", "0:v", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", final_output
-            ],
-            check=True
-        )
-    else:
-        os.replace(raw_concat, final_output)
-
-    thumb_script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "make_thumbnail.py")
-    if os.path.exists(thumb_script):
-        subprocess.run([sys.executable, thumb_script, project_path], check=True)
-
-    print(f"\nDone! Video saved to {final_output}")
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python core/build_video.py configuration/<project>.json [--draft]")
-        sys.exit(1)
-    q_flag = "-ql" if "--draft" in sys.argv else "-qh"
-    build(sys.argv[1], quality=q_flag)
+    main()

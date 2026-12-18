@@ -1,3 +1,7 @@
 manim==0.22.1
 edge-tts==7.4.2
-mutagen
+pydantic>=2.6
+pillow>=10.1
+# dev / tests
+pytest>=8
+# optional offline voice (set "tts": "kokoro"): kokoro-onnx, soundfile

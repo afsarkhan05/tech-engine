@@ -1,0 +1,186 @@
+{
+  "video_name": "layout_smoke",
+  "channel_name": "SmokeTest",
+  "voice": "en-US-AndrewMultilingualNeural",
+  "scene_pad": 0.5,
+  "subtitles": true,
+  "include_outro": false,
+  "theme": "dark",
+  "target_minutes": [
+    0,
+    10
+  ],
+  "scenes": [
+    {
+      "layout": "memory",
+      "title": "Stack, heap and garbage collection",
+      "chapter": "Memory",
+      "narration": "When a method runs, its local variables live on the stack. The object they point to lives on the heap. When the method returns, the stack frame is popped, the reference disappears, and the garbage collector is free to reclaim the object.",
+      "stack": [
+        {
+          "id": "s1",
+          "addr": "0x7FF0",
+          "name": "order",
+          "value": "0x10A4",
+          "color": "blue"
+        },
+        {
+          "id": "s2",
+          "addr": "0x7FE8",
+          "name": "qty",
+          "value": "3",
+          "color": "purple"
+        }
+      ],
+      "heap": [
+        {
+          "id": "h1",
+          "addr": "0x10A4",
+          "label": "Order",
+          "sublabel": "id, items, total",
+          "color": "green"
+        },
+        {
+          "id": "h2",
+          "addr": "0x10F0",
+          "label": "List of Item",
+          "sublabel": "3 elements",
+          "color": "teal"
+        }
+      ],
+      "pointers": [
+        {
+          "from": "s1",
+          "to": "h1",
+          "cue": "point to"
+        }
+      ],
+      "actions": [
+        {
+          "op": "highlight",
+          "target": "h1",
+          "cue": "lives on the heap"
+        },
+        {
+          "op": "pop_stack",
+          "target": "s1",
+          "cue": "popped"
+        },
+        {
+          "op": "gc_sweep",
+          "target": "h1",
+          "cue": "garbage collector"
+        }
+      ]
+    },
+    {
+      "layout": "datastore",
+      "mode": "btree",
+      "title": "B-tree index lookup",
+      "footer": "Three page reads instead of a full table scan",
+      "narration": "A lookup by primary key starts at the root page, follows one branch, and lands on the leaf that holds the row pointer. Three page reads instead of scanning a million rows. That is why indexes turn seconds into milliseconds.",
+      "highlight_path": [
+        "r",
+        "b1",
+        "l1"
+      ]
+    },
+    {
+      "layout": "whiteboard",
+      "title": "Auto-timed flow without cues",
+      "camera_zoom": false,
+      "narration": "This scene has no cue phrases at all. The steps are simply spread across the narration in order, which is the default for quick drafts and for scripts written by a language model.",
+      "nodes": [
+        {
+          "id": "a",
+          "label": "Producer",
+          "color": "blue",
+          "x": -4.2,
+          "y": 0,
+          "icon": "server"
+        },
+        {
+          "id": "b",
+          "label": "Kafka",
+          "sublabel": "3 partitions",
+          "color": "orange",
+          "x": 0,
+          "y": 0,
+          "icon": "queue"
+        },
+        {
+          "id": "c",
+          "label": "Consumer",
+          "color": "green",
+          "x": 4.2,
+          "y": 0,
+          "icon": "server"
+        }
+      ],
+      "edges": [
+        {
+          "from": "a",
+          "to": "b",
+          "label": "publish",
+          "color": "blue"
+        },
+        {
+          "from": "b",
+          "to": "c",
+          "label": "poll",
+          "color": "green"
+        }
+      ]
+    },
+    {
+      "layout": "pipeline",
+      "title": "Request through a filter chain",
+      "round_trip": true,
+      "narration": "A request passes through the security filter, then the rate limiter, then the controller. The response travels back through the same chain in reverse, so every stage can see both directions.",
+      "stages": [
+        {
+          "id": "s1",
+          "label": "Security",
+          "sublabel": "JWT check",
+          "color": "purple"
+        },
+        {
+          "id": "s2",
+          "label": "Rate limiter",
+          "sublabel": "100 req/s",
+          "color": "orange"
+        },
+        {
+          "id": "s3",
+          "label": "Controller",
+          "sublabel": "Business logic",
+          "color": "green"
+        }
+      ]
+    },
+    {
+      "layout": "code",
+      "title": "Progressive code reveal",
+      "language": "python",
+      "narration": "Without highlights, the lines are written one by one as you speak. This is handy for short snippets where you simply walk through the code from top to bottom.",
+      "code_lines": [
+        "def get(key):",
+        "    v = cache.get(key)",
+        "    if v is None:",
+        "        v = db.load(key)",
+        "        cache.set(key, v, ttl=300)",
+        "    return v"
+      ]
+    },
+    {
+      "layout": "bullets",
+      "title": "Plain string bullets still work",
+      "points": [
+        "First point as a plain string",
+        "Second point, auto timed",
+        "Third point wraps nicely when it is a little longer than the others"
+      ],
+      "narration": "Bullets can be plain strings. They are revealed in order, evenly spread across the narration, unless you attach a cue phrase to each one."
+    }
+  ]
+}

@@ -1,0 +1,610 @@
+{
+  "video_name": "cache_stampede",
+  "channel_name": "SystemDesignHub",
+  "voice": "en-US-AndrewMultilingualNeural",
+  "speech_rate": "+5%",
+  "scene_pad": 0.6,
+  "subtitles": true,
+  "include_outro": true,
+  "theme": "light",
+  "target_minutes": [
+    4,
+    8
+  ],
+  "meta": {
+    "title": "Cache Stampede Explained: Why One Expired Key Crashes Your Database",
+    "description": "A 5-minute deep dive into cache stampedes: how a single expired Redis key can overload PostgreSQL, and how single flight, TTL jitter and stale-while-revalidate stop it.",
+    "tags": [
+      "cache stampede",
+      "redis",
+      "system design",
+      "spring boot",
+      "postgresql",
+      "backend engineering"
+    ],
+    "thumbnail_text": "CACHE STAMPEDE"
+  },
+  "scenes": [
+    {
+      "layout": "title",
+      "title": "Cache Stampede: When Redis Cannot Save You",
+      "subtitle": "Why one expired key can take down your database",
+      "tags": [
+        "Redis",
+        "Spring Boot",
+        "PostgreSQL",
+        "GCP"
+      ],
+      "icons": [
+        "server",
+        "cache",
+        "db"
+      ],
+      "chapter": "Hook",
+      "narration": "At three in the morning, your product page gets slower, then stops responding. Redis is healthy. Your database is on fire. The cause is not a traffic spike. It is one key that expired at the wrong moment. Let's break down the cache stampede, and how production systems survive it."
+    },
+    {
+      "layout": "stats",
+      "title": "One expired key, one outage",
+      "narration": "Imagine a product page that serves forty thousand requests per second from a single hot key. Redis answers in about five milliseconds. Then the key expires. Suddenly thousands of requests miss the cache at the same instant, and p99 latency explodes to nearly five seconds. Nothing scaled. Nothing broke. The cache simply stopped protecting the database.",
+      "footer": "Illustrative numbers, but the failure pattern is real",
+      "stats": [
+        {
+          "value": "40,000",
+          "label": "requests per second on one hot key",
+          "color": "blue",
+          "cue": "forty thousand requests"
+        },
+        {
+          "value": "1 key",
+          "label": "expired at the same instant",
+          "color": "orange",
+          "cue": "the key expires"
+        },
+        {
+          "value": "4,800 ms",
+          "before": "5 ms",
+          "label": "p99 latency after the expiry",
+          "color": "red",
+          "delta": "+960x",
+          "cue": "p99 latency"
+        }
+      ]
+    },
+    {
+      "layout": "architecture",
+      "title": "Cache-aside: the pattern everyone uses",
+      "chapter": "Cache-aside basics",
+      "narration": "Most services use cache-aside. The app asks Redis first. On a hit, the response takes a millisecond or two. On a miss, the app queries PostgreSQL, then writes the result back to Redis with a time to live. It is simple and it works, until many requests miss the same key together.",
+      "footer": "On a miss, the database pays the price",
+      "camera_zoom": true,
+      "nodes": [
+        {
+          "id": "c",
+          "label": "Client",
+          "sublabel": "40k req/s",
+          "color": "gray",
+          "x": -4.2,
+          "y": 0,
+          "icon": "client"
+        },
+        {
+          "id": "a",
+          "label": "Spring Boot",
+          "sublabel": "Product service",
+          "color": "blue",
+          "x": 0,
+          "y": 0,
+          "icon": "server"
+        },
+        {
+          "id": "r",
+          "label": "Redis",
+          "sublabel": "Memorystore, 1 ms",
+          "color": "red",
+          "x": 4.2,
+          "y": 1.2,
+          "icon": "cache"
+        },
+        {
+          "id": "p",
+          "label": "PostgreSQL",
+          "sublabel": "Source of truth",
+          "color": "teal",
+          "x": 4.2,
+          "y": -1.2,
+          "icon": "db"
+        }
+      ],
+      "edges": [
+        {
+          "from": "c",
+          "to": "a",
+          "label": "Request",
+          "color": "blue",
+          "cue": "Most services use cache-aside"
+        },
+        {
+          "from": "a",
+          "to": "r",
+          "label": "GET key",
+          "color": "green",
+          "cue": "asks Redis first"
+        },
+        {
+          "from": "a",
+          "to": "p",
+          "label": "On miss: query",
+          "color": "orange",
+          "cue": "queries PostgreSQL"
+        },
+        {
+          "from": "a",
+          "to": "r",
+          "label": "SET key + TTL",
+          "color": "purple",
+          "cue": "time to live"
+        }
+      ]
+    },
+    {
+      "layout": "sequence",
+      "title": "Two requests, one expired key",
+      "chapter": "What goes wrong",
+      "narration": "Now the key expires. Client one and client two arrive almost together. Both ask Redis and both get a miss. Neither knows the other exists, so both run the same expensive query. Multiply that by thousands of requests, and the database receives a wall of identical work.",
+      "footer": "Nobody coordinates, so everybody rebuilds",
+      "actors": [
+        {
+          "id": "c1",
+          "label": "Client 1",
+          "color": "gray",
+          "icon": "user"
+        },
+        {
+          "id": "c2",
+          "label": "Client 2",
+          "color": "gray",
+          "icon": "user"
+        },
+        {
+          "id": "app",
+          "label": "App",
+          "color": "blue",
+          "icon": "server"
+        },
+        {
+          "id": "redis",
+          "label": "Redis",
+          "color": "red",
+          "icon": "cache"
+        },
+        {
+          "id": "db",
+          "label": "Postgres",
+          "color": "teal",
+          "icon": "db"
+        }
+      ],
+      "messages": [
+        {
+          "from": "c1",
+          "to": "app",
+          "label": "GET /product/42",
+          "color": "blue",
+          "cue": "Client one"
+        },
+        {
+          "from": "c2",
+          "to": "app",
+          "label": "GET /product/42",
+          "color": "blue",
+          "cue": "client two"
+        },
+        {
+          "from": "app",
+          "to": "redis",
+          "label": "GET key",
+          "color": "green",
+          "cue": "ask Redis"
+        },
+        {
+          "from": "redis",
+          "to": "app",
+          "label": "nil (expired)",
+          "color": "red",
+          "dashed": true,
+          "cue": "both get a miss"
+        },
+        {
+          "from": "app",
+          "to": "db",
+          "label": "SELECT, request 1",
+          "color": "orange",
+          "cue": "run the same expensive query"
+        },
+        {
+          "from": "app",
+          "to": "db",
+          "label": "SELECT x thousands",
+          "color": "red",
+          "cue": "thousands of requests"
+        }
+      ]
+    },
+    {
+      "layout": "timeline",
+      "title": "Misses pile up on the database",
+      "narration": "Each miss becomes a real query. The database has a small connection pool, often just ten connections per instance. The first queries run. The rest wait in line. Waiting requests hold threads, threads pile up, and soon even healthy endpoints time out.",
+      "footer": "Connection pool exhaustion is the real killer",
+      "lanes": [
+        {
+          "id": "r1",
+          "label": "Request 1"
+        },
+        {
+          "id": "r2",
+          "label": "Request 2"
+        },
+        {
+          "id": "r3",
+          "label": "Request 3"
+        }
+      ],
+      "events": [
+        {
+          "lane": "r1",
+          "label": "Cache miss",
+          "start": 0.04,
+          "width": 0.18,
+          "color": "orange"
+        },
+        {
+          "lane": "r1",
+          "label": "DB query",
+          "start": 0.24,
+          "width": 0.6,
+          "color": "red"
+        },
+        {
+          "lane": "r2",
+          "label": "Cache miss",
+          "start": 0.04,
+          "width": 0.18,
+          "color": "orange"
+        },
+        {
+          "lane": "r2",
+          "label": "DB query",
+          "start": 0.24,
+          "width": 0.6,
+          "color": "red"
+        },
+        {
+          "lane": "r3",
+          "label": "Cache miss",
+          "start": 0.04,
+          "width": 0.18,
+          "color": "orange"
+        },
+        {
+          "lane": "r3",
+          "label": "Waiting in pool",
+          "start": 0.24,
+          "width": 0.45,
+          "color": "yellow"
+        },
+        {
+          "lane": "r3",
+          "label": "DB query",
+          "start": 0.7,
+          "width": 0.24,
+          "color": "red"
+        }
+      ]
+    },
+    {
+      "layout": "chart",
+      "mode": "bar",
+      "title": "Latency as the pool saturates",
+      "unit": "ms",
+      "narration": "Here is why that hurts. A cache hit costs about two milliseconds. A single miss costs maybe twenty five. But when the pool saturates, requests queue, and latency climbs to nearly a second. Once the pool is exhausted, you are into timeouts and retries, which add even more load.",
+      "footer": "Illustrative numbers",
+      "bars": [
+        {
+          "label": "Cache hit",
+          "value": 2,
+          "color": "green",
+          "cue": "cache hit costs"
+        },
+        {
+          "label": "Single miss",
+          "value": 25,
+          "color": "yellow",
+          "cue": "single miss"
+        },
+        {
+          "label": "Pool saturated",
+          "value": 900,
+          "color": "orange",
+          "cue": "pool saturates"
+        },
+        {
+          "label": "Pool exhausted",
+          "value": 5000,
+          "color": "red",
+          "cue": "pool is exhausted"
+        }
+      ]
+    },
+    {
+      "layout": "comparison",
+      "title": "Three defenses, three trade-offs",
+      "chapter": "Three defenses",
+      "narration": "There are three standard defenses. First, a mutex or single flight, so only one request rebuilds the value while the others wait or serve stale data. Second, TTL jitter, which spreads expirations so keys do not die together. Third, early refresh, where a background job or a probabilistic check renews the key before it ever expires.",
+      "footer": "Real systems combine all three",
+      "columns": [
+        {
+          "heading": "Single flight",
+          "color": "blue",
+          "items": [
+            "One request rebuilds",
+            "Others wait or serve stale",
+            "Needs a lock timeout"
+          ]
+        },
+        {
+          "heading": "TTL jitter",
+          "color": "green",
+          "items": [
+            "Randomize each expiry",
+            "Spreads mass expiry",
+            "Cannot save one hot key"
+          ]
+        },
+        {
+          "heading": "Early refresh",
+          "color": "purple",
+          "items": [
+            "Renew before expiry",
+            "Background or probabilistic",
+            "Best for hot keys"
+          ]
+        }
+      ]
+    },
+    {
+      "layout": "code",
+      "title": "Single flight with a Redis lock",
+      "language": "java",
+      "narration": "Here is single flight in a few lines. Check the cache. On a miss, try to take a lock with set if absent and a short expiry. Only one request wins the lock, loads from the database, and writes the value back with a jittered TTL. Losers briefly wait and read the cache again. The lock expiry protects you if the winner crashes.",
+      "footer": "Always give the lock its own short TTL",
+      "code_lines": [
+        "String v = cache.get(key);",
+        "if (v != null) return v;",
+        "if (cache.setIfAbsent(lock, \"1\", 10, SECONDS)) {",
+        "  v = db.load(id);",
+        "  cache.set(key, v, 300 + random(0, 60));",
+        "  cache.delete(lock);",
+        "} else { sleep(50); v = cache.get(key); }",
+        "return v;"
+      ],
+      "highlights": [
+        {
+          "lines": [
+            1,
+            2
+          ],
+          "cue": "Check the cache"
+        },
+        {
+          "lines": [
+            3
+          ],
+          "cue": "try to take a lock"
+        },
+        {
+          "lines": [
+            4,
+            5
+          ],
+          "cue": "loads from the database"
+        },
+        {
+          "lines": [
+            7
+          ],
+          "cue": "Losers briefly wait"
+        }
+      ]
+    },
+    {
+      "layout": "pipeline",
+      "title": "Stale while revalidate",
+      "round_trip": false,
+      "narration": "A third option is stale while revalidate. Keep a soft expiry and a hard expiry. After the soft expiry, the request still gets the old value instantly, while one background task refreshes it. Users never wait on the database, and the key never goes cold. The trade off is serving slightly stale data for a short window.",
+      "footer": "Trade a little freshness for a lot of stability",
+      "stages": [
+        {
+          "id": "s1",
+          "label": "Request",
+          "sublabel": "Soft TTL passed",
+          "color": "blue",
+          "icon": "client",
+          "cue": "After the soft expiry"
+        },
+        {
+          "id": "s2",
+          "label": "Redis",
+          "sublabel": "Returns stale value",
+          "color": "red",
+          "icon": "cache",
+          "cue": "the old value"
+        },
+        {
+          "id": "s3",
+          "label": "Respond",
+          "sublabel": "Fast, slightly old",
+          "color": "green",
+          "icon": "server",
+          "cue": "instantly"
+        },
+        {
+          "id": "s4",
+          "label": "Refresh job",
+          "sublabel": "One async loader",
+          "color": "purple",
+          "icon": "queue",
+          "cue": "one background task refreshes it"
+        },
+        {
+          "id": "s5",
+          "label": "PostgreSQL",
+          "sublabel": "Single query",
+          "color": "teal",
+          "icon": "db",
+          "cue": "Users never wait on the database"
+        }
+      ]
+    },
+    {
+      "layout": "datastore",
+      "mode": "log",
+      "title": "Invalidate with events, not just TTLs",
+      "narration": "For data that changes, do not wait for the TTL. Publish change events to Kafka. Each service consumes the stream and evicts or refreshes the affected key. Partition by product id, so updates for one product are applied in order.",
+      "footer": "Key-based partitioning keeps per-key ordering",
+      "offsets": [
+        "0: PriceUpdated",
+        "1: StockChanged",
+        "2: PriceUpdated",
+        "3: Evict product 42"
+      ]
+    },
+    {
+      "layout": "chart",
+      "mode": "line",
+      "title": "Database CPU during the expiry",
+      "unit": "% CPU",
+      "narration": "Here is the effect in an illustrative load test. Without protection, database CPU spikes the moment the hot key expires and stays high while the queue drains. With single flight and jitter, the same expiry is a small blip. Same traffic, same database, very different night.",
+      "footer": "Same traffic, same database",
+      "x_labels": [
+        "0m",
+        "1m",
+        "Expiry",
+        "3m",
+        "4m",
+        "5m"
+      ],
+      "series": [
+        {
+          "name": "No protection",
+          "color": "red",
+          "values": [
+            20,
+            22,
+            95,
+            98,
+            60,
+            30
+          ],
+          "cue": "Without protection"
+        },
+        {
+          "name": "Single flight + jitter",
+          "color": "green",
+          "values": [
+            20,
+            21,
+            28,
+            30,
+            24,
+            21
+          ],
+          "cue": "With single flight"
+        }
+      ]
+    },
+    {
+      "layout": "cloud_vpc",
+      "title": "On GCP: keep it private",
+      "chapter": "Production setup",
+      "narration": "On Google Cloud, run Redis on Memorystore and Postgres on Cloud SQL, both reachable only over private IPs. Your Spring Boot pods on GKE talk to Redis on port 6379 and to Postgres on 5432. Keep the cache close to the app, because every extra network hop adds latency to the hit path.",
+      "footer": "Every extra hop taxes the hit path",
+      "zones": [
+        {
+          "id": "z1",
+          "label": "VPC: app subnet",
+          "color": "blue",
+          "nodes": [
+            {
+              "id": "app",
+              "label": "Spring Boot pods",
+              "sublabel": "GKE, 10.0.1.0/24",
+              "color": "blue",
+              "icon": "server"
+            }
+          ]
+        },
+        {
+          "id": "z2",
+          "label": "Private Service Access",
+          "color": "purple",
+          "nodes": [
+            {
+              "id": "redis",
+              "label": "Memorystore Redis",
+              "sublabel": "10.1.0.3:6379",
+              "color": "red",
+              "icon": "cache"
+            },
+            {
+              "id": "sql",
+              "label": "Cloud SQL Postgres",
+              "sublabel": "10.1.0.8:5432",
+              "color": "teal",
+              "icon": "db"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "from": "app",
+          "to": "redis",
+          "label": "TCP 6379",
+          "color": "red"
+        },
+        {
+          "from": "app",
+          "to": "sql",
+          "label": "TCP 5432",
+          "color": "teal"
+        }
+      ]
+    },
+    {
+      "layout": "bullets",
+      "title": "Production checklist",
+      "chapter": "Checklist",
+      "narration": "To wrap up. Add random jitter to every TTL. Protect hot keys with single flight or stale while revalidate. Cap database concurrency with a bulkhead so a miss storm cannot drain the pool. And load test your expiry path, not just your happy path. If you want the Kafka invalidation deep dive next, tell me in the comments.",
+      "footer": "Test the failure path before production does",
+      "points": [
+        {
+          "text": "Add random jitter to every TTL",
+          "cue": "Add random jitter"
+        },
+        {
+          "text": "Single flight or stale-while-revalidate for hot keys",
+          "cue": "Protect hot keys"
+        },
+        {
+          "text": "Bulkhead: cap concurrent database calls",
+          "cue": "Cap database concurrency"
+        },
+        {
+          "text": "Load test the expiry path, not just the happy path",
+          "cue": "load test your expiry path"
+        }
+      ]
+    }
+  ]
+}
