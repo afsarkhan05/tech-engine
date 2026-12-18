@@ -1,0 +1,85 @@
+{
+  "title": "Spring Boot @Transactional Explained",
+  "voice": "en-US-BrianNeural",
+  "rate": "+5%",
+  "scenes": [
+    {
+      "id": "atomic_rollback",
+      "title": "1. How @Transactional Wraps & Protects Writes",
+      "code_title": "ReservationService.java",
+      "code": [
+        "@Transactional",
+        "public void reserve(Seat seat) {",
+        "    seatRepo.save(seat);",
+        "    ticketApi.confirm(seat);",
+        "}"
+      ],
+      "beats": [
+        {
+          "narration": "Start with a plain ReservationService bean holding your reserve method.",
+          "highlight_line": 2,
+          "steps": [
+            { "op": "spawn", "id": "svc", "kind": "box", "label": "ReservationService", "pos": [0, 1.3], "width": 4.2, "height": 0.85, "color": "slate" }
+          ]
+        },
+        {
+          "narration": "Because of the @Transactional label, Spring wraps that bean in an AOP proxy that opens a transaction when called.",
+          "highlight_line": 1,
+          "steps": [
+            { "op": "spawn", "id": "proxy", "kind": "wrapper", "label": "Spring AOP Proxy", "pos": [0, 1.45], "width": 5.4, "height": 1.85, "color": "blue" },
+            { "op": "spawn", "id": "tx", "kind": "pill", "label": "TX: OPEN (Thread-Bound)", "pos": [0, 0.0], "width": 4.8, "height": 0.5, "color": "green" }
+          ]
+        },
+        {
+          "narration": "Next, seatRepo.save writes the reservation into the database as pending inside that open transaction.",
+          "highlight_line": 3,
+          "steps": [
+            { "op": "spawn", "id": "db_row", "kind": "box", "label": "DB Row #101 | SEAT-A1 | PENDING", "pos": [0, -1.1], "width": 5.2, "height": 0.7, "color": "amber" }
+          ]
+        },
+        {
+          "narration": "When the external ticketing provider throws a RuntimeException, the proxy catches it and rolls back the pending row.",
+          "highlight_line": 4,
+          "steps": [
+            { "op": "update", "id": "tx", "label": "TX: ROLLBACK TRIGGERED", "color": "red" },
+            { "op": "remove", "id": "db_row" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "self_invocation",
+      "title": "2. Why Self-Invocation Skips the Proxy",
+      "code_title": "ReservationService.java",
+      "code": [
+        "public void book(Seat seat) {",
+        "    this.reserve(seat);",
+        "}",
+        "@Transactional",
+        "public void reserve(Seat seat) {",
+        "    seatRepo.save(seat);",
+        "}"
+      ],
+      "beats": [
+        {
+          "narration": "External callers enter through Spring's proxy wrapper before reaching ReservationService.",
+          "highlight_line": 1,
+          "steps": [
+            { "op": "spawn", "id": "caller", "kind": "pill", "label": "Controller -> book()", "pos": [0, 1.9], "width": 4.0, "height": 0.45, "color": "blue" },
+            { "op": "spawn", "id": "proxy", "kind": "wrapper", "label": "Spring AOP Proxy", "pos": [0, 0.2], "width": 5.4, "height": 1.8, "color": "blue" },
+            { "op": "spawn", "id": "svc", "kind": "box", "label": "ReservationService (this)", "pos": [0, 0.05], "width": 4.4, "height": 0.85, "color": "slate" }
+          ]
+        },
+        {
+          "narration": "However, when book calls this.reserve internally, execution never exits to the proxy, so no transaction starts.",
+          "highlight_line": 2,
+          "steps": [
+            { "op": "update", "id": "proxy", "label": "Spring AOP Proxy (BYPASSED!)", "color": "amber" },
+            { "op": "pulse", "id": "svc", "color": "amber" },
+            { "op": "spawn", "id": "warn", "kind": "pill", "label": "NO ACTIVE TRANSACTION", "pos": [0, -1.4], "width": 4.6, "height": 0.5, "color": "red" }
+          ]
+        }
+      ]
+    }
+  ]
+}
