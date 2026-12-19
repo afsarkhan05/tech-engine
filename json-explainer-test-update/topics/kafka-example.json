@@ -1,0 +1,262 @@
+{
+  "topic": "Apache Kafka",
+  "voice": "en-GB-RyanNeural",
+  "chapters": [
+    {
+      "id": "intro",
+      "title": "What is Kafka"
+    },
+    {
+      "id": "flow",
+      "title": "Producer to Consumer"
+    },
+    {
+      "id": "guarantees",
+      "title": "Delivery Guarantees"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "ch1",
+      "chapterId": "intro",
+      "layout": "chapter",
+      "chapterNumber": "CHAPTER ONE",
+      "chapterTitle": "Apache Kafka",
+      "chapterSubtitle": "How events flow from producers to partitions",
+      "narration": "Apache Kafka is a distributed event log built for high throughput messaging."
+    },
+    {
+      "id": "producer-flow",
+      "chapterId": "flow",
+      "layout": "split",
+      "filename": "OrderProducer.java",
+      "narration": "When OrderService sends an event, Kafka appends it to Partition zero. Then the PaymentConsumer reads the new offset and commits it.",
+      "initialCode": [
+        "public class OrderProducer {",
+        "  public void publish(OrderEvent e) {",
+        "    kafka.send(\"orders\", e.id(), e);",
+        "  }",
+        "}"
+      ],
+      "initialLogs": [
+        "ProducerRecord(topic=orders, key=1042)"
+      ],
+      "nodes": [
+        {
+          "id": "svc",
+          "title": "OrderService",
+          "icon": "server",
+          "col": 0,
+          "row": 0,
+          "methods": [
+            "publish()"
+          ]
+        },
+        {
+          "id": "broker",
+          "title": "Kafka Broker",
+          "subtitle": "Topic: orders",
+          "icon": "queue",
+          "col": 1,
+          "row": 1,
+          "table": {
+            "name": "Partition 0",
+            "rows": []
+          }
+        },
+        {
+          "id": "consumer",
+          "title": "PaymentConsumer",
+          "subtitle": "Group: billing",
+          "icon": "shield",
+          "col": 0,
+          "row": 2
+        }
+      ],
+      "groups": [
+        {
+          "id": "cluster",
+          "label": "Kafka Cluster",
+          "nodeIds": [
+            "broker"
+          ],
+          "color": "blue",
+          "stepsTotal": 2,
+          "stepsActive": []
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "from": "svc",
+          "to": "broker",
+          "label": "produce"
+        },
+        {
+          "id": "e2",
+          "from": "broker",
+          "to": "consumer",
+          "label": "poll"
+        }
+      ],
+      "steps": [
+        {
+          "trigger": "sends an event",
+          "highlightLines": [
+            3
+          ],
+          "highlightColor": "green",
+          "nodeUpdates": {
+            "svc": {
+              "status": "green"
+            },
+            "broker": {
+              "status": "yellow",
+              "rows": [
+                {
+                  "text": "offset 42: OrderCreated",
+                  "state": "pending"
+                }
+              ]
+            }
+          },
+          "edgeUpdates": {
+            "e1": {
+              "status": "green",
+              "pulse": true
+            }
+          },
+          "groupUpdates": {
+            "cluster": {
+              "stepsActive": [
+                1
+              ]
+            }
+          },
+          "logs": [
+            "ProducerRecord(topic=orders, key=1042)",
+            "Broker: Appended offset=42 to partition=0"
+          ]
+        },
+        {
+          "trigger": "reads the new offset",
+          "highlightLines": [
+            3
+          ],
+          "highlightColor": "blue",
+          "nodeUpdates": {
+            "broker": {
+              "status": "green",
+              "rows": [
+                {
+                  "text": "offset 42: OrderCreated",
+                  "state": "committed"
+                }
+              ]
+            },
+            "consumer": {
+              "status": "green",
+              "badge": "committed 42"
+            }
+          },
+          "edgeUpdates": {
+            "e1": {
+              "pulse": false
+            },
+            "e2": {
+              "status": "blue",
+              "pulse": true
+            }
+          },
+          "groupUpdates": {
+            "cluster": {
+              "stepsActive": [
+                1,
+                2
+              ]
+            }
+          },
+          "logs": [
+            "Broker: Appended offset=42 to partition=0",
+            "PaymentConsumer: Offset 42 processed & committed"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "guarantees-matrix",
+      "chapterId": "guarantees",
+      "layout": "matrix",
+      "narration": "Kafka supports three delivery semantics: at most once, at least once, and exactly once.",
+      "matrixColumns": [
+        "Data Loss",
+        "Duplicates",
+        "Throughput"
+      ],
+      "matrixRows": [
+        {
+          "label": "AT_MOST_ONCE",
+          "cells": [
+            {
+              "text": "Possible",
+              "tone": "allows"
+            },
+            {
+              "text": "None",
+              "tone": "prevents"
+            },
+            {
+              "text": "Highest",
+              "tone": "neutral"
+            }
+          ]
+        },
+        {
+          "label": "AT_LEAST_ONCE",
+          "cells": [
+            {
+              "text": "None",
+              "tone": "prevents"
+            },
+            {
+              "text": "Possible",
+              "tone": "warn"
+            },
+            {
+              "text": "High",
+              "tone": "neutral"
+            }
+          ]
+        },
+        {
+          "label": "EXACTLY_ONCE",
+          "cells": [
+            {
+              "text": "None",
+              "tone": "prevents"
+            },
+            {
+              "text": "None",
+              "tone": "prevents"
+            },
+            {
+              "text": "Moderate",
+              "tone": "warn"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "meta": {
+    "title": "Kafka explained: how events flow from producer to consumer",
+    "description": "A short visual walkthrough of how Kafka appends events to a partition and how consumers commit offsets.",
+    "tags": [
+      "kafka",
+      "event streaming",
+      "system design",
+      "spring boot"
+    ],
+    "thumbnailText": "KAFKA IN 3 MIN"
+  }
+}

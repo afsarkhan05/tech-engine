@@ -1,0 +1,9 @@
+node_modules/
+build/
+out/
+public/audio/
+public/voiceover.mp3
+models/*.onnx
+models/*.bin
+__pycache__/
+.pytest_cache/

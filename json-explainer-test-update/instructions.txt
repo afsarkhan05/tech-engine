@@ -1,0 +1,59 @@
+==== system packages (Ubuntu/Debian) ====
+sudo apt update
+sudo apt install -y \
+  libnss3 libdbus-1-3 libatk1.0-0 libasound2t64 libxrandr2 \
+  libxkbcommon-dev libxfixes3 libxcomposite1 libxdamage1 \
+  libgbm-dev libcups2 libcairo2 libpango-1.0-0 libatk-bridge2.0-0 \
+  ffmpeg python3 python3-pip python3-venv fonts-jetbrains-mono fonts-inter
+
+==== JavaScript (Remotion) ====
+npm install
+npx remotion browser ensure
+npm run typecheck                         # optional
+
+==== Python (voice + word timing) ====
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python3 setup_offline_voice.py            # one-time, ~350 MB: offline Kokoro voice into ./models
+# Whisper (word timings) downloads its small model on first use, then works offline.
+
+==== daily workflow ====
+python3 pipeline.py topics/kafka-example.json --validate-only     # catches typos, unknown ids, unmatched triggers
+python3 pipeline.py topics/kafka-example.json --tts none --no-whisper   # instant silent draft for layout work
+npx remotion studio src/index.ts                                  # live preview (open the UniversalExplainer composition)
+./make-video.sh topics/kafka-example.json                         # voice + alignment + 1080p render + thumbnail
+./make-video.sh topics/kafka-example.json out/kafka.mp4 --draft   # half-size quick render
+
+Outputs in out/: <name>.mp4, <name>.srt, <name>_description.txt (chapters, tags), <name>_thumbnail.png
+
+==== tests ====
+python3 -m pytest tests -q
+
+
+
+=============================== Update ================================
+npm install
+npx remotion browser ensure
+
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python3 setup_offline_voice.py      # downloads the offline voice, about 350 MB
+
+./make-video.sh topics/kafka-example.json out/kafka.mp4 --draft
+
+
+
+Terminal 1: start Studio once and leave it running.
+
+npx remotion studio src/index.ts --props=./build/compiled.json
+
+This opens http://localhost:3000,
+
+Edit your scene JSON, for example topics/kafka-example.json.
+
+Terminal 2: regenerate the compiled file.
+
+python3 pipeline.py topics/kafka-example.json
+
+
+Refresh the browser to see the change.

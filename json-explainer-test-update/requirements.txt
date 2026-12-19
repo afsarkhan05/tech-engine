@@ -1,0 +1,6 @@
+numpy
+soundfile
+kokoro-onnx          # offline voice (python3 setup_offline_voice.py downloads the model)
+faster-whisper       # word-level timing of the generated speech (model downloads once on first use)
+edge-tts             # optional online fallback voice
+pytest               # tests

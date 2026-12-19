@@ -1,0 +1,212 @@
+"""Validate a topic JSON before spending minutes on TTS and rendering.
+
+validate(project) -> (errors, warnings). Errors would crash or silently break the render; warnings are
+quality lint (unmatched triggers, text that will not fit, narration length, estimated video length).
+"""
+import re
+
+from pipeline_lib.align import find_phrase, norm
+
+LAYOUTS = {"chapter", "split", "diagram", "matrix"}
+COLORS = {"default", "green", "yellow", "red", "blue"}
+ICONS = {"globe", "server", "db", "queue", "cloud", "lock", "code", "shield"}
+ROW_STATES = {"pending", "committed", "rolledback", "info"}
+TONES = {"allows", "prevents", "neutral", "warn"}
+WORDS_PER_SECOND = 2.6
+
+
+def _tokens(text):
+    return str(text).split()
+
+
+def validate(project):
+    errors, warnings = [], []
+    E, W = errors.append, warnings.append
+
+    if not isinstance(project, dict):
+        return ["the file must contain a JSON object"], []
+    if not isinstance(project.get("topic"), str) or not project["topic"].strip():
+        E("topic: required string")
+    chapters = project.get("chapters")
+    chapter_ids = set()
+    if not isinstance(chapters, list) or not chapters:
+        E("chapters: needs at least one {id, title}")
+        chapters = []
+    for i, c in enumerate(chapters):
+        if not isinstance(c, dict) or not c.get("id") or not c.get("title"):
+            E(f"chapters[{i}]: needs id and title")
+        else:
+            chapter_ids.add(c["id"])
+    scenes = project.get("scenes")
+    if not isinstance(scenes, list) or not scenes:
+        E("scenes: needs at least one scene")
+        return errors, warnings
+
+    seen_ids, used_chapters, total_words = set(), set(), 0
+    for si, sc in enumerate(scenes, start=1):
+        sid = sc.get("id", f"#{si}") if isinstance(sc, dict) else f"#{si}"
+        tag = f"scene {si} '{sid}'"
+        if not isinstance(sc, dict):
+            E(f"scene {si}: must be an object")
+            continue
+        if not sc.get("id"):
+            E(f"{tag}: missing id")
+        elif sc["id"] in seen_ids:
+            E(f"{tag}: duplicate scene id")
+        seen_ids.add(sc.get("id"))
+        if sc.get("chapterId") not in chapter_ids:
+            E(f"{tag}: chapterId '{sc.get('chapterId')}' is not in chapters {sorted(chapter_ids)}")
+        else:
+            used_chapters.add(sc["chapterId"])
+        layout = sc.get("layout")
+        if layout not in LAYOUTS:
+            E(f"{tag}: unknown layout '{layout}' (valid: {', '.join(sorted(LAYOUTS))})")
+            continue
+        narration = sc.get("narration", "")
+        if not isinstance(narration, str):
+            E(f"{tag}: narration must be a string")
+            narration = ""
+        words = len(_tokens(narration))
+        total_words += words
+        if not words:
+            W(f"{tag}: no narration, it will be a silent 3 second scene")
+        elif layout != "chapter" and words < 12:
+            W(f"{tag}: narration is only {words} words")
+        elif words > 95:
+            W(f"{tag}: narration is {words} words (about {words / WORDS_PER_SECOND:.0f}s); split it so visuals keep changing")
+        if re.search(r"[^\x20-\x7E]|[*_#`<>{}\[\]|\\^~]", narration):
+            W(f"{tag}: narration has symbols/emoji/non-ASCII that TTS may mispronounce")
+
+        nodes = sc.get("nodes") or []
+        edges = sc.get("edges") or []
+        groups = sc.get("groups") or []
+        node_ids, edge_ids, group_ids = set(), set(), set()
+
+        if layout == "chapter" and not sc.get("chapterTitle"):
+            E(f"{tag}: chapter layout needs chapterTitle")
+        if layout == "split" and not sc.get("initialCode"):
+            E(f"{tag}: split layout needs initialCode (list of lines)")
+        if layout == "diagram" and not nodes:
+            E(f"{tag}: diagram layout needs nodes")
+        if layout == "matrix":
+            cols, rows = sc.get("matrixColumns") or [], sc.get("matrixRows") or []
+            if not cols or not rows:
+                E(f"{tag}: matrix layout needs matrixColumns and matrixRows")
+            for ri, r in enumerate(rows):
+                cells = r.get("cells", [])
+                if len(cells) != len(cols):
+                    E(f"{tag}: matrixRows[{ri}] '{r.get('label')}' has {len(cells)} cells but there are {len(cols)} columns")
+                for c in cells:
+                    if c.get("tone") not in (None, *TONES):
+                        E(f"{tag}: matrixRows[{ri}] unknown tone '{c.get('tone')}' (valid: {', '.join(sorted(TONES))})")
+
+        for n in nodes:
+            nid = n.get("id")
+            if not nid:
+                E(f"{tag}: node without id")
+                continue
+            if nid in node_ids:
+                E(f"{tag}: duplicate node id '{nid}'")
+            node_ids.add(nid)
+            if not n.get("title"):
+                E(f"{tag}: node '{nid}' needs a title")
+            for key in ("col", "row"):
+                if not isinstance(n.get(key), int) or n[key] < 0:
+                    E(f"{tag}: node '{nid}' needs integer {key} >= 0")
+            if n.get("status", "default") not in COLORS:
+                E(f"{tag}: node '{nid}' unknown status '{n.get('status')}'")
+            if n.get("icon") not in (None, *ICONS):
+                E(f"{tag}: node '{nid}' unknown icon '{n.get('icon')}' (valid: {', '.join(sorted(ICONS))})")
+            if len(n.get("title", "")) > 22:
+                W(f"{tag}: node title '{n['title']}' is longer than 22 chars and may wrap")
+        if len(nodes) > 6:
+            W(f"{tag}: {len(nodes)} nodes; more than 6 gets crowded")
+        spots = {}
+        for n in nodes:
+            spots.setdefault((n.get("col"), n.get("row")), []).append(n.get("id"))
+        for spot, ids in spots.items():
+            if len(ids) > 1:
+                E(f"{tag}: nodes {ids} share the grid cell col={spot[0]} row={spot[1]}")
+
+        for e in edges:
+            eid = e.get("id")
+            if not eid:
+                E(f"{tag}: edge without id")
+                continue
+            if eid in edge_ids:
+                E(f"{tag}: duplicate edge id '{eid}'")
+            edge_ids.add(eid)
+            for end in ("from", "to"):
+                if e.get(end) not in node_ids:
+                    E(f"{tag}: edge '{eid}' {end} '{e.get(end)}' is not a node id {sorted(node_ids)}")
+            if len(e.get("label", "")) > 16:
+                W(f"{tag}: edge label '{e['label']}' is longer than 16 chars")
+        for g in groups:
+            group_ids.add(g.get("id"))
+            for nid in g.get("nodeIds", []):
+                if nid not in node_ids:
+                    E(f"{tag}: group '{g.get('id')}' references unknown node '{nid}'")
+
+        code = list(sc.get("initialCode") or [])
+        if layout == "split":
+            if len(code) > 9:
+                W(f"{tag}: {len(code)} code lines; more than 9 gets small")
+            if any(len(l) > 52 for l in code):
+                W(f"{tag}: a code line is longer than 52 chars")
+
+        tokens, last_tok = _tokens(narration), 0
+        for ti, st in enumerate(sc.get("steps") or [], start=1):
+            stag = f"{tag} step {ti}"
+            if "atSec" not in st:
+                trig = st.get("trigger", "")
+                if not trig:
+                    W(f"{stag}: no trigger, it will be spaced evenly (add a phrase from the narration)")
+                else:
+                    pos = find_phrase(tokens, trig, last_tok)
+                    if pos is None:
+                        W(f"{stag}: trigger '{trig}' does not appear in the narration; it will be spaced evenly")
+                    else:
+                        if pos < last_tok:
+                            W(f"{stag}: trigger '{trig}' comes before the previous step's trigger in the narration")
+                        last_tok = max(last_tok, pos)
+            if st.get("code"):
+                code = list(st["code"])
+            for ln in st.get("highlightLines", []) or []:
+                if not isinstance(ln, int) or not 1 <= ln <= len(code):
+                    E(f"{stag}: highlightLines {ln} is outside the code (1..{len(code)})")
+            if st.get("highlightColor", "green") not in COLORS:
+                E(f"{stag}: unknown highlightColor '{st.get('highlightColor')}'")
+            for nid, upd in (st.get("nodeUpdates") or {}).items():
+                if nid not in node_ids:
+                    E(f"{stag}: nodeUpdates references unknown node '{nid}'")
+                if upd.get("status", "default") not in COLORS:
+                    E(f"{stag}: nodeUpdates '{nid}' unknown status '{upd.get('status')}'")
+                for r in upd.get("rows", []) or []:
+                    if r.get("state") not in ROW_STATES:
+                        E(f"{stag}: nodeUpdates '{nid}' row state '{r.get('state')}' (valid: {', '.join(sorted(ROW_STATES))})")
+            for eid, upd in (st.get("edgeUpdates") or {}).items():
+                if eid not in edge_ids:
+                    E(f"{stag}: edgeUpdates references unknown edge '{eid}'")
+                if upd.get("status", "default") not in COLORS:
+                    E(f"{stag}: edgeUpdates '{eid}' unknown status '{upd.get('status')}'")
+            for gid in (st.get("groupUpdates") or {}):
+                if gid not in group_ids:
+                    E(f"{stag}: groupUpdates references unknown group '{gid}'")
+
+    for c in chapters:
+        if isinstance(c, dict) and c.get("id") and c["id"] not in used_chapters:
+            W(f"chapter '{c['id']}' has no scenes")
+
+    lo, hi = project.get("targetMinutes", [0, 99])
+    est = total_words / WORDS_PER_SECOND + 0.4 * len(scenes)
+    if est < lo * 60 * 0.9 or est > hi * 60 * 1.1:
+        W(f"estimated length {est / 60:.1f} min is outside the {lo}-{hi} min target")
+    return errors, warnings
+
+
+def estimated_seconds(project):
+    words = sum(len(_tokens(s.get("narration", ""))) for s in project.get("scenes", []))
+    return words / WORDS_PER_SECOND + 0.4 * len(project.get("scenes", []))
+
+
+__all__ = ["validate", "estimated_seconds", "norm"]
