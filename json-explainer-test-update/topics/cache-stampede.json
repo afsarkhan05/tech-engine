@@ -1,0 +1,567 @@
+{
+  "topic": "Cache Stampede",
+  "channelName": "SystemDesignHub",
+  "theme": "light",
+  "tts": "auto",
+  "kokoroVoice": "af_heart",
+  "fps": 30,
+  "targetMinutes": [
+    1,
+    8
+  ],
+  "meta": {
+    "title": "Cache Stampede Explained: Why One Expired Key Crashes Your Database",
+    "description": "How a single expired Redis key can overload PostgreSQL, and how single flight, TTL jitter and stale-while-revalidate stop it.",
+    "tags": [
+      "cache stampede",
+      "redis",
+      "system design",
+      "postgresql"
+    ],
+    "thumbnailText": "CACHE STAMPEDE"
+  },
+  "chapters": [
+    {
+      "id": "hook",
+      "title": "Hook"
+    },
+    {
+      "id": "basics",
+      "title": "Cache-aside basics"
+    },
+    {
+      "id": "failure",
+      "title": "What goes wrong"
+    },
+    {
+      "id": "fixes",
+      "title": "Three defenses"
+    },
+    {
+      "id": "results",
+      "title": "Results and checklist"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "hook",
+      "chapterId": "hook",
+      "layout": "title",
+      "title": "Cache Stampede: When Redis Cannot Save You",
+      "subtitle": "Why one expired key can take down your database",
+      "tags": [
+        "Redis",
+        "Spring Boot",
+        "PostgreSQL",
+        "GCP"
+      ],
+      "icons": [
+        "server",
+        "queue",
+        "db"
+      ],
+      "narration": "At three in the morning, your product page gets slower, then stops responding. Redis is healthy. Your database is on fire. The cause is not a traffic spike. It is one key that expired at the wrong moment. Let's break down the cache stampede, and how production systems survive it."
+    },
+    {
+      "id": "numbers",
+      "chapterId": "hook",
+      "layout": "stats",
+      "footer": "Illustrative numbers, but the failure pattern is real",
+      "narration": "Imagine a product page that serves forty thousand requests per second from a single hot key. Then the key expires. Suddenly thousands of requests miss the cache at the same instant, and p99 latency explodes to nearly five seconds. Nothing scaled. Nothing broke. The cache simply stopped protecting the database.",
+      "stats": [
+        {
+          "value": "40,000",
+          "label": "requests per second on one hot key",
+          "status": "blue",
+          "trigger": "forty thousand requests"
+        },
+        {
+          "value": "1 key",
+          "label": "expired at the same instant",
+          "status": "yellow",
+          "trigger": "the key expires"
+        },
+        {
+          "value": "4,800 ms",
+          "before": "5 ms",
+          "label": "p99 latency after the expiry",
+          "status": "red",
+          "delta": "+960x",
+          "trigger": "p99 latency"
+        }
+      ]
+    },
+    {
+      "id": "cache-aside",
+      "chapterId": "basics",
+      "layout": "diagram",
+      "footer": "On a miss, the database pays the price",
+      "narration": "Most services use cache-aside. The app asks Redis first. On a hit, the response takes a millisecond or two. On a miss, the app queries PostgreSQL, then writes the result back to Redis with a time to live.",
+      "nodes": [
+        {
+          "id": "app",
+          "title": "Spring Boot",
+          "subtitle": "Product service",
+          "icon": "server",
+          "col": 0,
+          "row": 1
+        },
+        {
+          "id": "redis",
+          "title": "Redis",
+          "subtitle": "Memorystore, 1 ms",
+          "icon": "queue",
+          "col": 1,
+          "row": 0
+        },
+        {
+          "id": "pg",
+          "title": "PostgreSQL",
+          "subtitle": "Source of truth",
+          "icon": "db",
+          "col": 1,
+          "row": 2
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "from": "app",
+          "to": "redis",
+          "label": "GET key"
+        },
+        {
+          "id": "e2",
+          "from": "app",
+          "to": "pg",
+          "label": "on miss"
+        },
+        {
+          "id": "e3",
+          "from": "pg",
+          "to": "redis",
+          "label": "SET + TTL"
+        }
+      ],
+      "groups": [],
+      "steps": [
+        {
+          "trigger": "asks Redis first",
+          "nodeUpdates": {
+            "app": {
+              "status": "green"
+            },
+            "redis": {
+              "status": "yellow"
+            }
+          },
+          "edgeUpdates": {
+            "e1": {
+              "status": "green",
+              "pulse": true
+            }
+          }
+        },
+        {
+          "trigger": "queries PostgreSQL",
+          "nodeUpdates": {
+            "redis": {
+              "status": "red"
+            },
+            "pg": {
+              "status": "blue"
+            }
+          },
+          "edgeUpdates": {
+            "e1": {
+              "status": "red"
+            },
+            "e2": {
+              "status": "blue",
+              "pulse": true
+            }
+          }
+        },
+        {
+          "trigger": "time to live",
+          "nodeUpdates": {
+            "redis": {
+              "status": "green"
+            }
+          },
+          "edgeUpdates": {
+            "e2": {
+              "status": "default"
+            },
+            "e3": {
+              "status": "green",
+              "pulse": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sequence",
+      "chapterId": "basics",
+      "layout": "sequence",
+      "footer": "Nobody coordinates, so everybody rebuilds",
+      "narration": "Now the key expires. Client one and client two arrive almost together. Both ask Redis and both get a miss. Neither knows the other exists, so both run the same expensive query. Multiply that by thousands of requests, and the database receives a wall of identical work.",
+      "actors": [
+        {
+          "id": "c1",
+          "label": "Client 1",
+          "icon": "globe"
+        },
+        {
+          "id": "c2",
+          "label": "Client 2",
+          "icon": "globe"
+        },
+        {
+          "id": "app",
+          "label": "App",
+          "icon": "server",
+          "status": "blue"
+        },
+        {
+          "id": "redis",
+          "label": "Redis",
+          "icon": "queue",
+          "status": "red"
+        },
+        {
+          "id": "db",
+          "label": "Postgres",
+          "icon": "db",
+          "status": "green"
+        }
+      ],
+      "messages": [
+        {
+          "from": "c1",
+          "to": "app",
+          "label": "GET /product/42",
+          "trigger": "Client one"
+        },
+        {
+          "from": "c2",
+          "to": "app",
+          "label": "GET /product/42",
+          "trigger": "client two"
+        },
+        {
+          "from": "app",
+          "to": "redis",
+          "label": "GET key",
+          "status": "green",
+          "trigger": "ask Redis"
+        },
+        {
+          "from": "redis",
+          "to": "app",
+          "label": "nil (expired)",
+          "status": "red",
+          "dashed": true,
+          "trigger": "both get a miss"
+        },
+        {
+          "from": "app",
+          "to": "db",
+          "label": "SELECT, request 1",
+          "status": "yellow",
+          "trigger": "run the same expensive query"
+        },
+        {
+          "from": "app",
+          "to": "db",
+          "label": "SELECT x thousands",
+          "status": "red",
+          "trigger": "thousands of requests"
+        }
+      ]
+    },
+    {
+      "id": "pool",
+      "chapterId": "failure",
+      "layout": "timeline",
+      "footer": "Connection pool exhaustion is the real killer",
+      "narration": "Each miss becomes a real query. The database has a small connection pool, often just ten connections per instance. The first queries run. The rest wait in line. Waiting requests hold threads, threads pile up, and soon even healthy endpoints time out.",
+      "lanes": [
+        {
+          "id": "r1",
+          "label": "Request 1"
+        },
+        {
+          "id": "r2",
+          "label": "Request 2"
+        },
+        {
+          "id": "r3",
+          "label": "Request 3"
+        }
+      ],
+      "events": [
+        {
+          "lane": "r1",
+          "label": "Cache miss",
+          "start": 0.03,
+          "width": 0.17,
+          "status": "yellow",
+          "trigger": "Each miss"
+        },
+        {
+          "lane": "r1",
+          "label": "DB query",
+          "start": 0.22,
+          "width": 0.6,
+          "status": "red",
+          "trigger": "The first queries run"
+        },
+        {
+          "lane": "r2",
+          "label": "Cache miss",
+          "start": 0.03,
+          "width": 0.17,
+          "status": "yellow"
+        },
+        {
+          "lane": "r2",
+          "label": "DB query",
+          "start": 0.22,
+          "width": 0.6,
+          "status": "red"
+        },
+        {
+          "lane": "r3",
+          "label": "Cache miss",
+          "start": 0.03,
+          "width": 0.17,
+          "status": "yellow"
+        },
+        {
+          "lane": "r3",
+          "label": "Waiting in pool",
+          "start": 0.22,
+          "width": 0.42,
+          "status": "blue",
+          "trigger": "wait in line"
+        },
+        {
+          "lane": "r3",
+          "label": "DB query",
+          "start": 0.66,
+          "width": 0.28,
+          "status": "red",
+          "trigger": "threads pile up"
+        }
+      ]
+    },
+    {
+      "id": "latency",
+      "chapterId": "failure",
+      "layout": "chart",
+      "mode": "bar",
+      "unit": "ms",
+      "footer": "Illustrative numbers",
+      "narration": "Here is why that hurts. A cache hit costs about two milliseconds. A single miss costs maybe twenty five. But when the pool saturates, requests queue, and latency climbs to nearly a second. Once the pool is exhausted, you are into timeouts and retries, which add even more load.",
+      "bars": [
+        {
+          "label": "Cache hit",
+          "value": 2,
+          "status": "green",
+          "trigger": "cache hit costs"
+        },
+        {
+          "label": "Single miss",
+          "value": 25,
+          "status": "yellow",
+          "trigger": "single miss"
+        },
+        {
+          "label": "Pool saturated",
+          "value": 900,
+          "status": "yellow",
+          "trigger": "pool saturates"
+        },
+        {
+          "label": "Pool exhausted",
+          "value": 5000,
+          "status": "red",
+          "trigger": "pool is exhausted"
+        }
+      ]
+    },
+    {
+      "id": "defenses",
+      "chapterId": "fixes",
+      "layout": "comparison",
+      "footer": "Real systems combine all three",
+      "narration": "There are three standard defenses. First, a mutex or single flight, so only one request rebuilds the value while the others wait or serve stale data. Second, TTL jitter, which spreads expirations so keys do not die together. Third, early refresh, where a background job renews the key before it ever expires.",
+      "columns": [
+        {
+          "heading": "Single flight",
+          "status": "blue",
+          "items": [
+            "One request rebuilds",
+            "Others wait or serve stale",
+            "Needs a lock timeout"
+          ]
+        },
+        {
+          "heading": "TTL jitter",
+          "status": "green",
+          "items": [
+            "Randomize each expiry",
+            "Spreads mass expiry",
+            "Cannot save one hot key"
+          ]
+        },
+        {
+          "heading": "Early refresh",
+          "status": "yellow",
+          "items": [
+            "Renew before expiry",
+            "Background or probabilistic",
+            "Best for hot keys"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "code",
+      "chapterId": "fixes",
+      "layout": "split",
+      "filename": "ProductCache.java",
+      "footer": "Always give the lock its own short TTL",
+      "narration": "Here is single flight in a few lines. Check the cache. On a miss, try to take a lock with set if absent and a short expiry. Only one request wins the lock, loads from the database, and writes the value back with a jittered TTL. Losers briefly wait and read the cache again.",
+      "initialCode": [
+        "String v = cache.get(key);",
+        "if (v != null) return v;",
+        "if (cache.setIfAbsent(lock, \"1\", 10, SECONDS)) {",
+        "  v = db.load(id);",
+        "  cache.set(key, v, 300 + random(0, 60));",
+        "} else { sleep(50); v = cache.get(key); }",
+        "return v;"
+      ],
+      "initialLogs": [],
+      "nodes": [],
+      "groups": [],
+      "edges": [],
+      "steps": [
+        {
+          "trigger": "Check the cache",
+          "highlightLines": [
+            1,
+            2
+          ],
+          "highlightColor": "blue",
+          "logs": [
+            "cache.get(product:42) -> miss"
+          ]
+        },
+        {
+          "trigger": "try to take a lock",
+          "highlightLines": [
+            3
+          ],
+          "highlightColor": "yellow",
+          "logs": [
+            "SET lock:product:42 NX EX 10 -> OK"
+          ]
+        },
+        {
+          "trigger": "loads from the database",
+          "highlightLines": [
+            4,
+            5
+          ],
+          "highlightColor": "green",
+          "logs": [
+            "SELECT ... (1 query instead of 4,000)"
+          ]
+        },
+        {
+          "trigger": "Losers briefly wait",
+          "highlightLines": [
+            6
+          ],
+          "highlightColor": "red",
+          "logs": [
+            "other requests: sleep 50 ms, then read cache"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cpu",
+      "chapterId": "results",
+      "layout": "chart",
+      "mode": "line",
+      "unit": "% CPU",
+      "footer": "Same traffic, same database",
+      "narration": "Here is the effect in an illustrative load test. Without protection, database CPU spikes the moment the hot key expires and stays high while the queue drains. With single flight and jitter, the same expiry is a small blip.",
+      "xLabels": [
+        "0m",
+        "1m",
+        "Expiry",
+        "3m",
+        "4m",
+        "5m"
+      ],
+      "series": [
+        {
+          "name": "No protection",
+          "values": [
+            20,
+            22,
+            95,
+            98,
+            60,
+            30
+          ],
+          "status": "red",
+          "trigger": "Without protection"
+        },
+        {
+          "name": "Single flight + jitter",
+          "values": [
+            20,
+            21,
+            28,
+            30,
+            24,
+            21
+          ],
+          "status": "green",
+          "trigger": "With single flight"
+        }
+      ]
+    },
+    {
+      "id": "checklist",
+      "chapterId": "results",
+      "layout": "bullets",
+      "footer": "Test the failure path before production does",
+      "narration": "To wrap up. Add random jitter to every TTL. Protect hot keys with single flight or stale while revalidate. Cap database concurrency with a bulkhead so a miss storm cannot drain the pool. And load test your expiry path, not just your happy path.",
+      "points": [
+        {
+          "text": "Add random jitter to every TTL",
+          "trigger": "Add random jitter"
+        },
+        {
+          "text": "Single flight or stale-while-revalidate for hot keys",
+          "trigger": "Protect hot keys"
+        },
+        {
+          "text": "Bulkhead: cap concurrent database calls",
+          "trigger": "Cap database concurrency"
+        },
+        {
+          "text": "Load test the expiry path, not the happy path",
+          "trigger": "load test your expiry path"
+        }
+      ]
+    }
+  ]
+}

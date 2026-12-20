@@ -142,3 +142,41 @@ def test_unknown_layout_and_enums():
     p["scenes"][1]["nodes"][0]["icon"] = "rocket"
     errors, _ = validate.validate(p)
     assert any("unknown layout" in e for e in errors) and any("unknown icon" in e for e in errors)
+
+
+# ------------------------------------------------------------------ new layouts
+def test_cache_stampede_sample_is_valid_and_has_no_lint():
+    errors, warnings = validate.validate(load("cache-stampede.json"))
+    assert errors == [] and warnings == []
+
+
+def test_assign_times_uses_triggers_then_spreads_evenly_and_never_goes_backwards():
+    toks = align.align_tokens("Alpha beta gamma delta epsilon zeta eta theta iota kappa.", [], 10.0)
+    items = [{"trigger": "gamma delta"}, {}, {"trigger": "not in the narration"}, {"trigger": "iota"}]
+    warns = align.assign_times(items, toks)
+    times = [i["atSec"] for i in items]
+    assert times == sorted(times) and len(warns) == 1
+    assert abs(times[0] - (toks[2]["s"] - align.LEAD)) < 0.02
+
+
+def test_new_layout_validation_errors():
+    p = load("cache-stampede.json")
+    scenes = {s["id"]: s for s in p["scenes"]}
+    scenes["sequence"]["messages"][0]["to"] = "ghost"
+    scenes["pool"]["events"][0]["lane"] = "nope"
+    scenes["cpu"]["xLabels"] = ["a", "b"]
+    scenes["numbers"]["stats"][0]["status"] = "purple"
+    scenes["latency"]["bars"][0]["value"] = "many"
+    scenes["defenses"]["columns"] = scenes["defenses"]["columns"][:1]
+    errors, _ = validate.validate(p)
+    text = "\n".join(errors)
+    for needle in ("ghost", "nope", "xLabels", "unknown status 'purple'", "numeric value", "2 or 3 columns"):
+        assert needle in text, needle
+
+
+def test_new_layout_trigger_warnings():
+    p = load("cache-stampede.json")
+    scenes = {s["id"]: s for s in p["scenes"]}
+    scenes["checklist"]["points"][1]["trigger"] = "never spoken words"
+    _, warnings = validate.validate(p)
+    assert any("never spoken words" in w for w in warnings)

@@ -78,10 +78,23 @@ export type SceneStep = {
   groupUpdates?: Record<string, { stepsActive?: number[] }>;
 };
 
+export type Timed = { trigger?: string; atSec?: number };
+export type StatCard = Timed & { value: string; label?: string; before?: string; delta?: string; deltaGood?: boolean; status?: ThemeColor };
+export type Actor = { id: string; label: string; icon?: DiagramNode["icon"]; status?: ThemeColor };
+export type Message = Timed & { from: string; to: string; label?: string; status?: ThemeColor; dashed?: boolean };
+export type Bar = Timed & { label: string; value: number; status?: ThemeColor };
+export type Series = Timed & { name: string; values: number[]; status?: ThemeColor };
+export type Point = Timed & { text: string };
+export type Column = { heading: string; status?: ThemeColor; items: Point[] };
+export type Lane = { id: string; label: string };
+export type TimelineEvent = Timed & { lane: string; label: string; start?: number; width?: number; status?: ThemeColor };
+
 export type Scene = {
   id: string;
   chapterId: string;
-  layout: "chapter" | "split" | "diagram" | "matrix";
+  layout:
+    | "chapter" | "split" | "diagram" | "matrix"
+    | "title" | "stats" | "sequence" | "chart" | "bullets" | "comparison" | "timeline" | "outro";
   narration: string;
   startSec?: number;
   endSec?: number;
@@ -98,6 +111,27 @@ export type Scene = {
   matrixColumns?: string[];
   matrixRows?: MatrixRow[];
   steps?: SceneStep[];
+  // title / outro / generic
+  title?: string;
+  subtitle?: string;
+  tags?: string[];
+  icons?: DiagramNode["icon"][];
+  footer?: string;
+  footerTrigger?: string;
+  footerAtSec?: number;
+  // stats, sequence, chart, bullets, comparison, timeline
+  stats?: StatCard[];
+  actors?: Actor[];
+  messages?: Message[];
+  mode?: "bar" | "line";
+  bars?: Bar[];
+  series?: Series[];
+  xLabels?: string[];
+  unit?: string;
+  points?: Point[];
+  columns?: Column[];
+  lanes?: Lane[];
+  events?: TimelineEvent[];
 };
 
 export type CaptionWord = { text: string; start: number; end: number };
@@ -105,6 +139,9 @@ export type CaptionSegment = { startSec: number; endSec: number; words: CaptionW
 
 export type VideoProject = {
   topic: string;
+  channelName?: string;
+  theme?: "dark" | "light";
+  includeOutro?: boolean;
   fps?: number;
   tts?: "auto" | "kokoro" | "edge" | "none";
   kokoroVoice?: string;

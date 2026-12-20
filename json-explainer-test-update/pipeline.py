@@ -22,6 +22,8 @@ import sys
 from pipeline_lib import align, tts as ttslib, validate as val
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+OUTRO_TEXT = ("If this breakdown helped you, hit like, subscribe to {ch} for more deep dives, "
+              "and share it with your engineering team.")
 PAUSE_SEC = 0.4
 SILENT_SCENE_SEC = 3.0
 TRIGGER_LEAD = 0.12      # a step starts slightly before the trigger phrase is spoken
@@ -119,6 +121,12 @@ def main():
     if a.validate_only:
         return
 
+    if project.get("includeOutro", True) and project["scenes"][-1].get("layout") != "outro":
+        project["scenes"].append({
+            "id": "outro", "chapterId": project["scenes"][-1]["chapterId"], "layout": "outro",
+            "title": "Thanks for watching", "footer": "Drop your next topic in the comments",
+            "narration": OUTRO_TEXT.format(ch=project.get("channelName", "the channel"))})
+
     provider = ttslib.resolve(a.tts or project.get("tts", "auto"))
     kvoice = project.get("kokoroVoice", ttslib.DEFAULT_KOKORO_VOICE)
     evoice = project.get("voice", ttslib.DEFAULT_EDGE_VOICE)
@@ -171,19 +179,28 @@ def main():
             st["atSec"] = max(at, prev_at)
             prev_at = st["atSec"]
 
-        # matrix rows: optional "trigger", otherwise revealed evenly across the narration
-        rows = scene.get("matrixRows") or []
-        prev_tok = 0
-        for ri, row in enumerate(rows):
-            if "atSec" in row:
-                continue
-            pos = align.find_phrase(tokens, row.get("trigger", ""), prev_tok) if row.get("trigger") else None
-            if pos is None:
-                frac = (ri + 0.5) / len(rows)
-                row["atSec"] = round(tokens[min(len(tokens) - 1, int(frac * len(tokens)))]["s"] - TRIGGER_LEAD, 2)
-            else:
-                row["atSec"] = round(max(0.0, tokens[pos]["s"] - TRIGGER_LEAD), 2)
-                prev_tok = pos
+        # every other list of revealed items (matrix rows, stats, bars, messages, bullets, events, ...)
+        warns = []
+        if scene.get("points"):
+            scene["points"] = align.to_items(scene["points"])
+        for col in scene.get("columns") or []:
+            col["items"] = align.to_items(col.get("items", []))
+        lists = [("matrixRows", 0.1, 0.9), ("stats", 0.0, 0.85), ("bars", 0.0, 0.9), ("series", 0.05, 0.9),
+                 ("messages", 0.08, 0.95), ("points", 0.0, 0.92), ("events", 0.05, 0.95)]
+        for key, lo, hi in lists:
+            if scene.get(key):
+                warns += align.assign_times(scene[key], tokens, lo, hi, label=f"{key} ")
+        if scene.get("columns"):      # comparison: reveal row by row across the columns
+            flat = []
+            for r in range(max(len(c["items"]) for c in scene["columns"])):
+                flat += [c["items"][r] for c in scene["columns"] if r < len(c["items"])]
+            warns += align.assign_times(flat, tokens, 0.1, 0.95, label="columns ")
+        if scene.get("footer"):
+            fp = align.find_phrase(tokens, scene.get("footerTrigger", "")) if scene.get("footerTrigger") else None
+            fp = fp if fp is not None else int(0.72 * (len(tokens) - 1))
+            scene["footerAtSec"] = round(max(0.0, tokens[fp]["s"] - TRIGGER_LEAD), 2)
+        for w in warns:
+            print(f"        [Warn] '{scene['id']}': {w}")
 
         captions += align.caption_segments(tokens, cursor)
         entries.append((path, dur + PAUSE_SEC))

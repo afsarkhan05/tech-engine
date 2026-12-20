@@ -185,3 +185,31 @@ def fmt_time(sec):
     h, rem = divmod(sec, 3600)
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def assign_times(items, tokens, lo=0.08, hi=0.92, key="trigger", label=""):
+    """Give every item (a dict) an `atSec`: the moment its trigger phrase is spoken, or, without a trigger,
+    an even share of the narration (by word position). Times never go backwards. Returns warnings."""
+    warns, prev_tok, prev_at, n = [], 0, 0.0, len(items)
+    for i, it in enumerate(items):
+        if "atSec" in it:
+            prev_at = max(prev_at, it["atSec"])
+            continue
+        pos = None
+        if it.get(key):
+            pos = find_phrase(tokens, it[key], prev_tok)
+            if pos is None:
+                warns.append(f"{label}item {i + 1}: trigger '{it[key]}' not found, spaced evenly")
+        if pos is None:
+            frac = lo + (hi - lo) * (i + 0.3) / max(1, n)
+            pos = min(len(tokens) - 1, int(frac * len(tokens)))
+        else:
+            prev_tok = pos
+        it["atSec"] = round(max(prev_at, tokens[pos]["s"] - LEAD), 2)
+        prev_at = it["atSec"]
+    return warns
+
+
+def to_items(raw):
+    """['text', {'text':..}] -> [{'text':..}] so every point / bullet can carry a trigger and atSec."""
+    return [x if isinstance(x, dict) else {"text": x} for x in raw]

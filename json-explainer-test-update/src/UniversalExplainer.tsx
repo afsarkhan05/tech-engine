@@ -9,6 +9,16 @@ import {
   useVideoConfig,
 } from "remotion";
 import { NodeIcon } from "./icons";
+import { PALETTE, applyTheme } from "./theme";
+import { reveal } from "./anim";
+import { TitleLayout } from "./layouts/Title";
+import { StatsLayout } from "./layouts/Stats";
+import { SequenceLayout } from "./layouts/Sequence";
+import { ChartLayout } from "./layouts/Chart";
+import { BulletsLayout } from "./layouts/Bullets";
+import { ComparisonLayout } from "./layouts/Comparison";
+import { TimelineLayout } from "./layouts/Timeline";
+import { OutroLayout } from "./layouts/Outro";
 import { arrowHead, pointAt, routeEdges, toPath } from "./diagram";
 import {
   DiagramEdge,
@@ -18,20 +28,6 @@ import {
   ThemeColor,
   VideoProject,
 } from "./types";
-
-const PALETTE: Record<ThemeColor | "bg" | "card" | "terminal" | "border" | "text" | "muted", string> = {
-  bg: "#1A1D1F",
-  card: "#24272B",
-  terminal: "#131517",
-  border: "#363A40",
-  text: "#F3F4F6",
-  muted: "#9CA3AF",
-  default: "#363A40",
-  green: "#4ADE80",
-  yellow: "#FACC15",
-  red: "#F87171",
-  blue: "#60A5FA",
-};
 
 // When (scene seconds) a node / edge last changed, so state changes can animate (glow, colour wipe, pulse).
 type Changes = {
@@ -280,7 +276,7 @@ const DiagramCanvas: React.FC<{
               borderRadius: 12,
               padding: "12px 14px",
               zIndex: 2,
-              boxShadow: `0 10px 25px rgba(0,0,0,0.35), 0 0 ${30 * glow}px ${borderColor}${glowHex}`,
+              boxShadow: `0 10px 25px ${PALETTE.shadow}, 0 0 ${30 * glow}px ${borderColor}${glowHex}`,
             }}
           >
             {n.badge && (
@@ -410,6 +406,7 @@ const DiagramCanvas: React.FC<{
 };
 
 export const UniversalExplainer: React.FC<VideoProject> = (data) => {
+  applyTheme(data.theme);
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const timeSec = frame / fps;
@@ -523,7 +520,12 @@ export const UniversalExplainer: React.FC<VideoProject> = (data) => {
       {data.audioFile ? <Audio src={staticFile(data.audioFile)} /> : null}
 
       {/* TOP CHAPTER STEPPER */}
-      <div style={{ display: "flex", alignItems: "center", gap: 28, height: 44 }}>
+      <div
+        style={{
+          display: "flex", alignItems: "center", gap: 28, height: 44,
+          visibility: currentScene.layout === "title" ? "hidden" : "visible",
+        }}
+      >
         <div
           style={{
             color: PALETTE.muted,
@@ -702,7 +704,7 @@ export const UniversalExplainer: React.FC<VideoProject> = (data) => {
                         <span
                           style={{
                             width: 34,
-                            color: "#525866",
+                            color: PALETTE.muted,
                             fontSize: 17,
                           }}
                         >
@@ -752,7 +754,7 @@ export const UniversalExplainer: React.FC<VideoProject> = (data) => {
                           color:
                             l.includes("ERROR") || l.includes("rollback")
                               ? PALETTE.red
-                              : "#A1A1AA",
+                              : PALETTE.muted,
                         }}
                       >
                         {l}
@@ -784,6 +786,15 @@ export const UniversalExplainer: React.FC<VideoProject> = (data) => {
             fullWidth
           />
         )}
+
+        {currentScene.layout === "title" && <TitleLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "stats" && <StatsLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "sequence" && <SequenceLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "chart" && <ChartLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "bullets" && <BulletsLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "comparison" && <ComparisonLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "timeline" && <TimelineLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "outro" && <OutroLayout scene={currentScene} t={sceneTime} data={data} />}
 
         {currentScene.layout === "matrix" && (
           <div
@@ -885,6 +896,46 @@ export const UniversalExplainer: React.FC<VideoProject> = (data) => {
           </div>
         )}
       </div>
+
+      {/* TAKEAWAY FOOTER (scene.footer, shown when footerTrigger is spoken) */}
+      {currentScene.footer && (
+        <div
+          style={{
+            position: "absolute", left: 0, right: 0, bottom: 158, display: "flex", justifyContent: "center",
+            opacity: reveal(sceneTime, currentScene.footerAtSec ?? 2, 0.5) * sceneFade,
+            transform: `translateY(${(1 - reveal(sceneTime, currentScene.footerAtSec ?? 2, 0.5)) * 18}px)`,
+          }}
+        >
+          <div
+            style={{
+              fontSize: 30, fontWeight: 700, color: PALETTE.blue, backgroundColor: `${PALETTE.blue}18`,
+              border: `2px solid ${PALETTE.blue}`, padding: "10px 34px", borderRadius: 16,
+            }}
+          >
+            {currentScene.footer}
+          </div>
+        </div>
+      )}
+
+      {/* Takeaway footer (scene.footer): appears when its trigger phrase is spoken, default ~70% into the narration */}
+      {currentScene.footer && currentScene.layout !== "outro" && (
+        <div
+          style={{
+            position: "absolute", left: 0, right: 0, bottom: 150, display: "flex", justifyContent: "center",
+            opacity: interpolate(sceneTime - (currentScene.footerAtSec ?? 2), [0, 0.45], [0, 1], clamp01),
+            transform: `translateY(${interpolate(sceneTime - (currentScene.footerAtSec ?? 2), [0, 0.45], [18, 0], clamp01)}px)`,
+          }}
+        >
+          <div
+            style={{
+              fontSize: 30, fontWeight: 700, color: PALETTE.blue, backgroundColor: `${PALETTE.blue}18`,
+              border: `2px solid ${PALETTE.blue}`, borderRadius: 14, padding: "10px 30px",
+            }}
+          >
+            {currentScene.footer}
+          </div>
+        </div>
+      )}
 
       {/* WORD-BY-WORD CAPTIONS. Words are inline-blocks separated by real spaces so long phrases WRAP
           (bare adjacent inline spans have no break opportunity and ran off the right edge of the frame). */}

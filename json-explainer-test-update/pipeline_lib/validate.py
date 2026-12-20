@@ -7,7 +7,7 @@ import re
 
 from pipeline_lib.align import find_phrase, norm
 
-LAYOUTS = {"chapter", "split", "diagram", "matrix"}
+LAYOUTS = {"chapter", "split", "diagram", "matrix", "title", "stats", "sequence", "chart", "bullets", "comparison", "timeline", "outro"}
 COLORS = {"default", "green", "yellow", "red", "blue"}
 ICONS = {"globe", "server", "db", "queue", "cloud", "lock", "code", "shield"}
 ROW_STATES = {"pending", "committed", "rolledback", "info"}
@@ -17,6 +17,124 @@ WORDS_PER_SECOND = 2.6
 
 def _tokens(text):
     return str(text).split()
+
+
+def _items(raw):
+    return [x if isinstance(x, dict) else {"text": x} for x in raw or []]
+
+
+def _check_triggers(tag, items, narration, W):
+    toks, last = _tokens(narration), 0
+    for i, it in enumerate(items, start=1):
+        trig = it.get("trigger")
+        if not trig or "atSec" in it:
+            continue
+        pos = find_phrase(toks, trig, last)
+        if pos is None:
+            W(f"{tag} item {i}: trigger '{trig}' does not appear in the narration; it will be spaced evenly")
+        else:
+            if pos < last:
+                W(f"{tag} item {i}: trigger '{trig}' comes before the previous item's trigger")
+            last = max(last, pos)
+
+
+def _validate_extra_layouts(sc, layout, tag, E, W):
+    narration = sc.get("narration", "") if isinstance(sc.get("narration", ""), str) else ""
+    status_ok = lambda v: v is None or v in COLORS  # noqa: E731
+
+    def check_status(items, what):
+        for it in items:
+            if not status_ok(it.get("status")):
+                E(f"{tag}: {what} '{it.get('label') or it.get('text') or it.get('value')}' unknown status '{it.get('status')}'")
+
+    if sc.get("footer") and len(sc["footer"]) > 70:
+        W(f"{tag}: footer is longer than 70 chars")
+    if layout == "title":
+        if not sc.get("title"):
+            E(f"{tag}: title layout needs title")
+        if len(sc.get("tags") or []) > 5:
+            W(f"{tag}: more than 5 tags")
+        for ic in sc.get("icons") or []:
+            if ic not in ICONS:
+                E(f"{tag}: unknown icon '{ic}' (valid: {', '.join(sorted(ICONS))})")
+    elif layout == "stats":
+        stats = sc.get("stats") or []
+        if not 1 <= len(stats) <= 4:
+            E(f"{tag}: stats needs 1 to 4 cards")
+        for st in stats:
+            if not st.get("value"):
+                E(f"{tag}: every stat needs a value")
+        check_status(stats, "stat")
+        _check_triggers(tag, stats, narration, W)
+    elif layout == "sequence":
+        actors, msgs = sc.get("actors") or [], sc.get("messages") or []
+        ids = {a.get("id") for a in actors}
+        if not 2 <= len(actors) <= 5:
+            E(f"{tag}: sequence needs 2 to 5 actors")
+        if not msgs:
+            E(f"{tag}: sequence needs messages")
+        if len(msgs) > 7:
+            W(f"{tag}: more than 7 messages; text gets small")
+        for m in msgs:
+            for end in ("from", "to"):
+                if m.get(end) not in ids:
+                    E(f"{tag}: message {end} '{m.get(end)}' is not an actor id {sorted(i for i in ids if i)}")
+            if len(m.get("label", "")) > 26:
+                W(f"{tag}: message label '{m['label']}' is longer than 26 chars")
+        check_status(msgs, "message")
+        _check_triggers(tag, msgs, narration, W)
+    elif layout == "chart":
+        mode = sc.get("mode", "bar")
+        if mode not in ("bar", "line"):
+            E(f"{tag}: chart mode must be 'bar' or 'line'")
+        if mode == "bar" and not sc.get("bars"):
+            E(f"{tag}: bar chart needs bars [{{label, value}}]")
+        if mode == "line" and not sc.get("series"):
+            E(f"{tag}: line chart needs series [{{name, values}}]")
+        for b in sc.get("bars") or []:
+            if not isinstance(b.get("value"), (int, float)):
+                E(f"{tag}: bar '{b.get('label')}' needs a numeric value")
+        for se in sc.get("series") or []:
+            vals = se.get("values") or []
+            if len(vals) < 2 or not all(isinstance(v, (int, float)) for v in vals):
+                E(f"{tag}: series '{se.get('name')}' needs 2+ numeric values")
+            if sc.get("xLabels") and len(sc["xLabels"]) != len(vals):
+                E(f"{tag}: series '{se.get('name')}' has {len(vals)} values but xLabels has {len(sc['xLabels'])}")
+        check_status(sc.get("bars") or [], "bar")
+        check_status(sc.get("series") or [], "series")
+        _check_triggers(tag, (sc.get("bars") or []) + (sc.get("series") or []), narration, W)
+    elif layout == "bullets":
+        pts = _items(sc.get("points"))
+        if not pts:
+            E(f"{tag}: bullets needs points")
+        if len(pts) > 5:
+            W(f"{tag}: more than 5 points")
+        for p in pts:
+            if len(p.get("text", "")) > 70:
+                W(f"{tag}: point '{p['text'][:30]}...' is longer than 70 chars")
+        _check_triggers(tag, pts, narration, W)
+    elif layout == "comparison":
+        cols = sc.get("columns") or []
+        if not 2 <= len(cols) <= 3:
+            E(f"{tag}: comparison needs 2 or 3 columns")
+        check_status(cols, "column")
+        for c in cols:
+            if not c.get("heading"):
+                E(f"{tag}: every column needs a heading")
+            if not c.get("items"):
+                E(f"{tag}: column '{c.get('heading')}' needs items")
+    elif layout == "timeline":
+        lanes, events = sc.get("lanes") or [], sc.get("events") or []
+        lane_ids = {l.get("id") for l in lanes}
+        if not lanes:
+            E(f"{tag}: timeline needs lanes")
+        for ev in events:
+            if ev.get("lane") not in lane_ids:
+                E(f"{tag}: event '{ev.get('label')}' lane '{ev.get('lane')}' is not a lane id {sorted(i for i in lane_ids if i)}")
+            if ev.get("start", 0) + ev.get("width", 0.25) > 0.98:
+                W(f"{tag}: event '{ev.get('label')}' start + width exceeds 0.98")
+        check_status(events, "event")
+        _check_triggers(tag, events, narration, W)
 
 
 def validate(project):
@@ -99,6 +217,8 @@ def validate(project):
                 for c in cells:
                     if c.get("tone") not in (None, *TONES):
                         E(f"{tag}: matrixRows[{ri}] unknown tone '{c.get('tone')}' (valid: {', '.join(sorted(TONES))})")
+
+        _validate_extra_layouts(sc, layout, tag, E, W)
 
         for n in nodes:
             nid = n.get("id")

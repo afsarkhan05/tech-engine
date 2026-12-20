@@ -23,7 +23,30 @@ Top level: `topic`, `chapters[{id,title}]`, `scenes[]`, optional `tts` (`auto`|`
 (`af_heart`, `am_michael`, ...), `kokoroSpeed`, `voice` (edge-tts voice), `fps` (default 30), `bgMusic` (file in `public/`),
 `targetMinutes` ([lo, hi], used by the validator) and `meta` (`title`, `description`, `tags`, `thumbnailText`).
 
-Scenes (`layout`): `chapter` (title card), `split` (code + logs + diagram), `diagram` (full-width), `matrix` (comparison grid).
+Also: `theme` (`dark` | `light`), `channelName`, `includeOutro` (default true: a like/subscribe outro with its own narration is appended).
+
+Scene layouts (`layout`):
+
+| layout | use it for | key fields |
+|---|---|---|
+| `title` | hook / cold open | `title`, `subtitle`, `tags`, `icons` |
+| `chapter` | section title card | `chapterTitle` |
+| `split` | code + logs + live diagram | `initialCode`, `steps`, `nodes`, `edges` |
+| `diagram` | full-width diagram | `nodes`, `edges`, `groups`, `steps` |
+| `sequence` | request/response over time | `actors`, `messages[{from,to,label,status,dashed}]` |
+| `stats` | big numbers, before/after | `stats[{value,label,before,delta,status}]` |
+| `chart` | bar or line | `mode`, `bars` / `series` + `xLabels`, `unit` |
+| `comparison` | trade-offs, 2-3 columns | `columns[{heading,status,items}]` |
+| `timeline` | threads, locks, request waterfalls | `lanes`, `events[{lane,label,start,width,status}]` |
+| `bullets` | checklist / takeaways | `points` |
+| `matrix` | comparison grid | `matrixColumns`, `matrixRows` |
+| `outro` | added automatically | |
+
+Any scene can have `footer` (a takeaway pill, shown when `footerTrigger` is spoken, default ~70% in).
+Every list that reveals item by item (`stats`, `messages`, `bars`, `series`, `events`, `points`, `matrixRows`, comparison items)
+accepts a `trigger` phrase per item; without one the items are spread across the narration. Statuses: `green`, `yellow`, `red`, `blue`.
+
+`topics/cache-stampede.json` is a complete example that uses most of them.
 For `split`/`diagram`, a scene has `nodes` (grid `col`/`row`), `edges`, `groups` and a list of `steps`. Each step has a
 `trigger`: a phrase from the narration. When it is spoken the step applies its `nodeUpdates`, `edgeUpdates` (status colour
 wipes along the edge, `pulse` sends a dot along it), `groupUpdates`, `highlightLines`, `code` and `logs`.

@@ -28,32 +28,3 @@ Outputs in out/: <name>.mp4, <name>.srt, <name>_description.txt (chapters, tags)
 
 ==== tests ====
 python3 -m pytest tests -q
-
-
-
-=============================== Update ================================
-npm install
-npx remotion browser ensure
-
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-python3 setup_offline_voice.py      # downloads the offline voice, about 350 MB
-
-./make-video.sh topics/kafka-example.json out/kafka.mp4 --draft
-
-
-
-Terminal 1: start Studio once and leave it running.
-
-npx remotion studio src/index.ts --props=./build/compiled.json
-
-This opens http://localhost:3000,
-
-Edit your scene JSON, for example topics/kafka-example.json.
-
-Terminal 2: regenerate the compiled file.
-
-python3 pipeline.py topics/kafka-example.json
-
-
-Refresh the browser to see the change.
