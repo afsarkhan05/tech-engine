@@ -19,7 +19,7 @@ See `instructions.txt`. Short version: `./make-video.sh topics/kafka-example.jso
 
 ## Topic JSON
 
-Top level: `topic`, `chapters[{id,title}]`, `scenes[]`, optional `tts` (`auto`|`kokoro`|`edge`|`none`), `kokoroVoice`
+Top level: `topic`, `chapters[{id,title}]`, `scenes[]`, optional `tts` (`auto`|`kokoro`|`edge`|`none`|`recorded`), `kokoroVoice`
 (`af_heart`, `am_michael`, ...), `kokoroSpeed`, `voice` (edge-tts voice), `fps` (default 30), `bgMusic` (file in `public/`),
 `targetMinutes` ([lo, hi], used by the validator) and `meta` (`title`, `description`, `tags`, `thumbnailText`).
 
@@ -100,15 +100,34 @@ review with `git status` / `git diff`, then `git add -A && git commit`. Run `npm
 | setting | default | meaning |
 |---|---|---|
 | `theme` | `dark` | `dark` (black) or `light` (white) |
-| `showCaptions` | `false` | burn word-by-word captions into the video; `out/<name>.srt` is always written for YouTube upload |
+| `showCaptions` | `false` | burn word-by-word captions into the video; `out/<name>/<name>.srt` is always written for YouTube upload |
 | `kokoroVoice` | `am_puck` | offline voice; male options: `am_puck`, `am_michael`, `am_fenrir`, `am_liam`, `am_eric`, `am_adam` |
 | `kokoroSpeed` | `1.0` | 1.08-1.15 sounds more energetic |
 | `kokoroPause` | `0.28` | seconds of silence between sentences; 0.15-0.2 is snappier |
 
 Run `python3 tools/voice_samples.py` to hear the male voices, then pick one.
 
+## Your own voice (per-scene recordings)
+
+Record each scene yourself and the pipeline uses your take instead of text-to-speech. Word alignment, triggers, captions,
+chapters and loudness work exactly as with the synthetic voice, so the animations still land on the words you say.
+
+```
+python3 tools/recording_sheet.py topics/kafka-example.json     # what to read, file names, what is still missing
+# record each scene, save as voice/kafka-example/<scene id>.mp3   (wav, m4a, flac, ogg also work)
+python3 pipeline.py topics/kafka-example.json --tts recorded     # or "tts": "recorded" in the topic JSON
+```
+
+- **Where files are found**: a scene's `"audio": "path/file.mp3"` first, else `voice/<topic file name>/<scene id>.<ext>`. The auto-added `outro` scene is `outro.mp3`.
+- **Mix freely**: with any other `tts` value, scenes that have a recording use it and the rest fall back to Kokoro/edge/silence (handy while you record a video scene by scene). `tts: "recorded"` fails up front, before any slow work, if a narrated scene has no recording.
+- **Read the script as written.** Captions and triggers come from the JSON text aligned to what Whisper hears. If you improvise, edit `narration` to match (the pipeline warns when a take's length is far off the script's).
+- **Cleanup per scene**: rumble below 80 Hz removed, steady background hiss reduced (`voiceDenoise`, dB, default 12, `0` = off; above ~20 sounds underwater), silence trimmed from both ends (`voiceTrim`), loudness evened out with a gentle compressor and levelled to -16 LUFS in two passes (`voiceNormalize`), then the -14 LUFS master. It cannot fix a bad recording: a take that is recorded very quietly is lifted together with its room noise, and the pipeline warns when a take is below about -32 LUFS. Aim for about -26 to -18 LUFS (peaks around -12 dBFS) in a quiet, soft room, with the mic 10-15 cm from your mouth.
+- **Re-recording a scene** just means saving over the file; the cache follows the file's content, so only that scene is reprocessed.
+- Raw takes live in `voice/` and are tracked by git; add `voice/**/*.wav` to `.gitignore` if you would rather not commit large files.
+
 ## YouTube monetization checklist
 
+- Your own narration is a strong originality signal, but it does not exempt template-like videos: the policy looks at the channel as a whole.
 - Make each video genuinely different: your own script, insight and numbers, and a varied mix of layouts. Do not upload many near-identical template videos.
 - Use music you have a licence for (YouTube Audio Library or CC0), and screenshots you own or may use; blur secrets.
 - Mark invented numbers as illustrative. Do not copy other channels' scripts or diagrams.

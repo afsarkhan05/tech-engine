@@ -176,6 +176,13 @@ def validate(project, root=None):
         E("kokoroSpeed must be between 0.5 and 1.6")
     if not 0 <= project.get("kokoroPause", 0.28) <= 1.0:
         E("kokoroPause must be between 0 and 1 second")
+    if project.get("tts", "auto") not in ("auto", "kokoro", "edge", "none", "recorded"):
+        E("tts must be one of auto, kokoro, edge, none, recorded")
+    if isinstance(project.get("voiceDenoise", 12), bool) or not 0 <= project.get("voiceDenoise", 12) <= 30:
+        E("voiceDenoise must be a number between 0 (off) and 30 (dB of noise reduction; 10-15 sounds natural)")
+    for key in ("voiceTrim", "voiceNormalize"):
+        if not isinstance(project.get(key, True), bool):
+            E(f"{key} must be true or false")
     chapters = project.get("chapters")
     chapter_ids = set()
     if not isinstance(chapters, list) or not chapters:
@@ -198,6 +205,8 @@ def validate(project, root=None):
         if not isinstance(sc, dict):
             E(f"scene {si}: must be an object")
             continue
+        if "audio" in sc and not (isinstance(sc["audio"], str) and sc["audio"].strip()):
+            E(f"{tag}: audio must be a file path string")
         if not sc.get("id"):
             E(f"{tag}: missing id")
         elif sc["id"] in seen_ids:

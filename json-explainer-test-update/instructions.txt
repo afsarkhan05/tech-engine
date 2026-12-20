@@ -20,11 +20,43 @@ python3 setup_offline_voice.py            # one-time, ~350 MB: offline Kokoro vo
 ==== daily workflow ====
 python3 pipeline.py topics/kafka-example.json --validate-only     # catches typos, unknown ids, unmatched triggers
 python3 pipeline.py topics/kafka-example.json --tts none --no-whisper   # instant silent draft for layout work
+python3 tools/recording_sheet.py topics/kafka-example.json         # your own voice: script + file names (see README)
+python3 pipeline.py topics/kafka-example.json --tts recorded      # use voice/kafka-example/<scene id>.mp3 for every scene
 npx remotion studio src/index.ts                                  # live preview (open the UniversalExplainer composition)
 ./make-video.sh topics/kafka-example.json                         # voice + alignment + 1080p render + thumbnail
-./make-video.sh topics/kafka-example.json out/kafka.mp4 --draft   # half-size quick render
+./make-video.sh topics/kafka-example.json --draft                 # half-size quick render (<name>_draft.mp4)
 
-Outputs in out/: <name>.mp4, <name>.srt, <name>_description.txt (chapters, tags), <name>_thumbnail.png
+Outputs in out/<name>/ (one folder per video): <name>.mp4, <name>.srt, <name>_description.txt (chapters, tags), <name>_thumbnail.png
 
 ==== tests ====
 python3 -m pytest tests -q
+
+=================== Own voice ==================
+
+python3 tools/recording_sheet.py topics/kafka-example.json (creates script.md for narration)
+
+mkdir -p voice/kafka-example
+ffmpeg -f pulse -i default -ac 1 voice/kafka-example/ch1.mp3
+
+confirm all scene can be found (all voice files too)
+
+python3 tools/recording_sheet.py topics/kafka-example.json         # your own voice: script + file names (see README)
+
+# (build audio and timings)
+python3 pipeline.py topics/kafka-example.json --tts recorded      # use voice/kafka-example/<scene id>.mp3 for every scene
+python3 pipeline.py topics/kafka-example.json --tts kokoro # use if ai voice required , make sure voice folder is empty
+
+./make-video.sh topics/kafka-example.json --tts recorded   # only your voice files; fails if any scene lacks one
+./make-video.sh topics/kafka-example.json --tts kokoro     # AI voice (offline)
+./make-video.sh topics/kafka-example.json          # --draft for fast      # whatever "tts" says in the JSON (default: auto)
+
+
+Short and easy steps
+# step 1
+python3 tools/recording_sheet.py topics/kafka-example.json     # script + file names
+# record voice/kafka-example/<scene id>.mp3 for every scene, including outro
+./make-video.sh topics/kafka-example.json --tts recorded
+
+#AI voice (no recordings needed):
+./make-video.sh topics/kafka-example.json --tts kokoro
+==================================================

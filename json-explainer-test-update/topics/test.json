@@ -1,0 +1,277 @@
+{
+  "topic": "Cache Stampede",
+  "channelName": "SystemDesignHub",
+  "theme": "dark",
+  "tts": "auto",
+  "kokoroVoice": "am_puck",
+  "fps": 30,
+  "targetMinutes": [
+    1,
+    8
+  ],
+  "meta": {
+    "title": "Cache Stampede Explained: Why One Expired Key Crashes Your Database",
+    "description": "How a single expired Redis key can overload PostgreSQL, and how single flight, TTL jitter and stale-while-revalidate stop it.",
+    "tags": [
+      "cache stampede",
+      "redis",
+      "system design",
+      "postgresql"
+    ],
+    "thumbnailText": "CACHE STAMPEDE"
+  },
+  "chapters": [
+    {
+      "id": "hook",
+      "title": "Hook"
+    },
+    {
+      "id": "basics",
+      "title": "Cache-aside basics"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "hook",
+      "chapterId": "hook",
+      "layout": "title",
+      "title": "Cache Stampede: When Redis Cannot Save You",
+      "subtitle": "Why one expired key can take down your database",
+      "tags": [
+        "Redis",
+        "Spring Boot",
+        "PostgreSQL",
+        "GCP"
+      ],
+      "icons": [
+        "server",
+        "queue",
+        "db"
+      ],
+      "narration": "At three in the morning, your product page gets slower, then stops responding. Redis is healthy. Your database is on fire. The cause is not a traffic spike. It is one key that expired at the wrong moment. Let's break down the cache stampede, and how production systems survive it."
+    },
+    {
+      "id": "numbers",
+      "chapterId": "hook",
+      "layout": "stats",
+      "footer": "Illustrative numbers, but the failure pattern is real",
+      "narration": "Imagine a product page that serves forty thousand requests per second from a single hot key. Then the key expires. Suddenly thousands of requests miss the cache at the same instant, and p99 latency explodes to nearly five seconds. Nothing scaled. Nothing broke. The cache simply stopped protecting the database.",
+      "stats": [
+        {
+          "value": "40,000",
+          "label": "requests per second on one hot key",
+          "status": "blue",
+          "trigger": "forty thousand requests"
+        },
+        {
+          "value": "1 key",
+          "label": "expired at the same instant",
+          "status": "yellow",
+          "trigger": "the key expires"
+        },
+        {
+          "value": "4,800 ms",
+          "before": "5 ms",
+          "label": "p99 latency after the expiry",
+          "status": "red",
+          "delta": "+960x",
+          "trigger": "p99 latency"
+        }
+      ]
+    },
+    {
+      "id": "cache-aside",
+      "chapterId": "basics",
+      "layout": "diagram",
+      "footer": "On a miss, the database pays the price",
+      "narration": "Most services use cache-aside. The app asks Redis first. On a hit, the response takes a millisecond or two. On a miss, the app queries PostgreSQL, then writes the result back to Redis with a time to live.",
+      "nodes": [
+        {
+          "id": "app",
+          "title": "Spring Boot",
+          "subtitle": "Product service",
+          "icon": "server",
+          "col": 0,
+          "row": 1
+        },
+        {
+          "id": "redis",
+          "title": "Redis",
+          "subtitle": "Memorystore, 1 ms",
+          "icon": "queue",
+          "col": 1,
+          "row": 0
+        },
+        {
+          "id": "pg",
+          "title": "PostgreSQL",
+          "subtitle": "Source of truth",
+          "icon": "db",
+          "col": 1,
+          "row": 2
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "from": "app",
+          "to": "redis",
+          "label": "GET key"
+        },
+        {
+          "id": "e2",
+          "from": "app",
+          "to": "pg",
+          "label": "on miss"
+        },
+        {
+          "id": "e3",
+          "from": "pg",
+          "to": "redis",
+          "label": "SET + TTL"
+        }
+      ],
+      "groups": [],
+      "steps": [
+        {
+          "trigger": "asks Redis first",
+          "nodeUpdates": {
+            "app": {
+              "status": "green"
+            },
+            "redis": {
+              "status": "yellow"
+            }
+          },
+          "edgeUpdates": {
+            "e1": {
+              "status": "green",
+              "pulse": true
+            }
+          }
+        },
+        {
+          "trigger": "queries PostgreSQL",
+          "nodeUpdates": {
+            "redis": {
+              "status": "red"
+            },
+            "pg": {
+              "status": "blue"
+            }
+          },
+          "edgeUpdates": {
+            "e1": {
+              "status": "red"
+            },
+            "e2": {
+              "status": "blue",
+              "pulse": true
+            }
+          }
+        },
+        {
+          "trigger": "time to live",
+          "nodeUpdates": {
+            "redis": {
+              "status": "green"
+            }
+          },
+          "edgeUpdates": {
+            "e2": {
+              "status": "default"
+            },
+            "e3": {
+              "status": "green",
+              "pulse": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sequence",
+      "chapterId": "basics",
+      "layout": "sequence",
+      "footer": "Nobody coordinates, so everybody rebuilds",
+      "narration": "Now the key expires. Client one and client two arrive almost together. Both ask Redis and both get a miss. Neither knows the other exists, so both run the same expensive query. Multiply that by thousands of requests, and the database receives a wall of identical work.",
+      "actors": [
+        {
+          "id": "c1",
+          "label": "Client 1",
+          "icon": "globe"
+        },
+        {
+          "id": "c2",
+          "label": "Client 2",
+          "icon": "globe"
+        },
+        {
+          "id": "app",
+          "label": "App",
+          "icon": "server",
+          "status": "blue"
+        },
+        {
+          "id": "redis",
+          "label": "Redis",
+          "icon": "queue",
+          "status": "red"
+        },
+        {
+          "id": "db",
+          "label": "Postgres",
+          "icon": "db",
+          "status": "green"
+        }
+      ],
+      "messages": [
+        {
+          "from": "c1",
+          "to": "app",
+          "label": "GET /product/42",
+          "trigger": "Client one"
+        },
+        {
+          "from": "c2",
+          "to": "app",
+          "label": "GET /product/42",
+          "trigger": "client two"
+        },
+        {
+          "from": "app",
+          "to": "redis",
+          "label": "GET key",
+          "status": "green",
+          "trigger": "ask Redis"
+        },
+        {
+          "from": "redis",
+          "to": "app",
+          "label": "nil (expired)",
+          "status": "red",
+          "dashed": true,
+          "trigger": "both get a miss"
+        },
+        {
+          "from": "app",
+          "to": "db",
+          "label": "SELECT, request 1",
+          "status": "yellow",
+          "trigger": "run the same expensive query"
+        },
+        {
+          "from": "app",
+          "to": "db",
+          "label": "SELECT x thousands",
+          "status": "red",
+          "trigger": "thousands of requests"
+        }
+      ]
+    }
+  ],
+  "showCaptions": false,
+  "kokoroSpeed": 1.1,
+  "kokoroPause": 0.18,
+  "voice": "en-US-GuyNeural"
+}

@@ -104,6 +104,7 @@ export type Scene = {
     | "chapter" | "split" | "diagram" | "matrix"
     | "screenshot" | "title" | "stats" | "sequence" | "chart" | "bullets" | "comparison" | "timeline" | "outro";
   narration: string;
+  audio?: string;   // your own recording for this scene; default voice/<topic>/<id>.mp3 if present
   startSec?: number;
   endSec?: number;
   // Layout-specific data
@@ -159,9 +160,12 @@ export type VideoProject = {
   showCaptions?: boolean; // default false; the .srt file is always written
   kokoroSpeed?: number;
   kokoroPause?: number;
+  voiceTrim?: boolean;       // trim silence at the ends of your recordings (default true)
+  voiceNormalize?: boolean;  // level + gently compress each recording (default true)
+  voiceDenoise?: number;     // noise reduction in dB, 0 = off (default 12)
   includeOutro?: boolean;
   fps?: number;
-  tts?: "auto" | "kokoro" | "edge" | "none";
+  tts?: "auto" | "kokoro" | "edge" | "none" | "recorded";
   kokoroVoice?: string;
   bgMusic?: string;
   meta?: { title?: string; description?: string; tags?: string[]; thumbnailText?: string };

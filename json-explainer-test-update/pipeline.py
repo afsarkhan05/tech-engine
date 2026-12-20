@@ -2,12 +2,14 @@
 """Compile a topic JSON into build/compiled.json + public/voiceover.mp3 for the Remotion composition.
 
     python3 pipeline.py topics/kafka-example.json                 # offline Kokoro voice when the model is installed
+    python3 pipeline.py topics/kafka-example.json --tts recorded   # only YOUR recordings in voice/<name>/<scene id>.mp3
     python3 pipeline.py topics/kafka-example.json --validate-only
     python3 pipeline.py topics/kafka-example.json --tts none --no-whisper    # silent placeholder, no models, instant
 
 What it does
   1. validates the JSON (unknown node ids, bad highlight lines, unmatched triggers, estimated length ...)
-  2. synthesises each scene's narration (cached by text + voice) with Kokoro (offline), edge-tts or silence
+  2. uses YOUR recording for a scene when one exists (voice/<name>/<scene id>.mp3 or the scene's "audio"), otherwise
+     synthesises the narration (cached by text + voice) with Kokoro (offline), edge-tts or silence
   3. gets word timings with Whisper and aligns them to the SCRIPT's own words (so "OrderService" still matches)
   4. turns every step.trigger phrase into a time (atSec), builds captions, SRT, chapters and a description
   5. builds ONE master audio track, loudness-normalised, with exact scene lengths (also for silent scenes)
@@ -19,7 +21,7 @@ import os
 import subprocess
 import sys
 
-from pipeline_lib import align, tts as ttslib, validate as val
+from pipeline_lib import align, tts as ttslib, validate as val, voice as voicelib
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUTRO_TEXT = ("If this breakdown helped you, hit like, subscribe to {ch} for more deep dives, "
@@ -107,10 +109,12 @@ def build_master_audio(entries, out_path, music=None):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("topic", help="path to the topic JSON")
-    ap.add_argument("--tts", choices=["auto", "kokoro", "edge", "none"], help="override the topic's tts setting")
+    ap.add_argument("--tts", choices=["auto", "kokoro", "edge", "none", "recorded"],
+                    help="override the topic's tts setting; 'recorded' = your own recordings only, every scene needs one")
     ap.add_argument("--no-whisper", action="store_true", help="skip word alignment (even spread inside each scene)")
     ap.add_argument("--whisper-model", default="base", help="faster-whisper model size (tiny, base, small ...)")
     ap.add_argument("--no-cache", action="store_true", help="regenerate all audio")
+    ap.add_argument("--out-dir", help="folder for the .srt and description (default: out/<topic file name>)")
     ap.add_argument("--validate-only", action="store_true")
     a = ap.parse_args()
 
@@ -140,13 +144,36 @@ def main():
     speed = project.get("kokoroSpeed", 1.0)
     pause = project.get("kokoroPause", 0.28)
     who = kvoice if provider == "kokoro" else evoice
-    use_whisper = not a.no_whisper and provider != "none"
-    print(f"[TTS]   provider: {provider} ({who}); word alignment: {'whisper ' + a.whisper_model if use_whisper else 'off (even spread)'}")
+    slug = os.path.splitext(os.path.basename(a.topic))[0]
+    trim, normalize = project.get("voiceTrim", True), project.get("voiceNormalize", True)
+    denoise = project.get("voiceDenoise", voicelib.DEFAULT_DENOISE_DB)
+
+    # your own recordings, found up front so a missing file fails before any slow work
+    recordings, missing = {}, []
+    for scene in project["scenes"]:
+        try:
+            rec = voicelib.find_recording(scene, slug, ROOT)
+        except ValueError as e:
+            sys.exit(f"[ERROR] {e}")
+        if rec:
+            recordings[scene["id"]] = rec
+        elif scene.get("narration", "").strip():
+            missing.append(scene["id"])
+    if provider == "recorded" and missing:
+        sys.exit(f"[ERROR] tts is 'recorded' but these scenes have no recording: {', '.join(missing)}\n"
+                 f"        save them as voice/{slug}/<scene id>.mp3 (python3 tools/recording_sheet.py {a.topic} lists them)")
+    use_whisper = not a.no_whisper and (provider != "none" or bool(recordings))
+    if provider == "recorded":
+        print(f"[Voice] your recordings for all {len(recordings)} narrated scenes; word alignment: "
+              f"{'whisper ' + a.whisper_model if use_whisper else 'off (even spread)'}")
+    else:
+        print(f"[TTS]   provider: {provider} ({who}); word alignment: {'whisper ' + a.whisper_model if use_whisper else 'off (even spread)'}")
+        if recordings:
+            print(f"[Voice] {len(recordings)} scene(s) use your recordings, the other {len(missing)} use {provider}")
 
     audio_dir = os.path.join(ROOT, "public", "audio")
     os.makedirs(audio_dir, exist_ok=True)
     os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
-    slug = os.path.splitext(os.path.basename(a.topic))[0]
 
     cursor, entries, captions = 0.0, [], []
     for idx, scene in enumerate(project["scenes"], start=1):
@@ -161,14 +188,37 @@ def main():
             print(f"{label}: silent {dur:.1f}s")
             continue
 
-        path = os.path.join(audio_dir, sha(provider, who, speed, pause, narration) + ttslib.extension(provider))
-        if a.no_cache or not os.path.exists(path):
-            print(f"{label}: synthesising ...")
-            ttslib.synthesize(provider, narration, kvoice if provider == "kokoro" else evoice, speed, path, pause)
+        rec = recordings.get(scene["id"])
+        if rec:
+            path = os.path.join(audio_dir, voicelib.cache_name(rec, trim, normalize, denoise))
+            if a.no_cache or not os.path.exists(path):
+                print(f"{label}: processing your recording ({os.path.relpath(rec, ROOT)}) ...")
+                raw_lufs = voicelib.prepare(rec, path, trim, normalize, denoise)
+                with open(path + ".lufs", "w") as f:
+                    f.write("" if raw_lufs is None else str(raw_lufs))
+            else:
+                print(f"{label}: your recording (cached)")
+                try:
+                    raw_lufs = float(open(path + ".lufs").read())
+                except (OSError, ValueError):
+                    raw_lufs = None
+            lw = voicelib.level_warning(scene["id"], raw_lufs)
+            if lw:
+                print(f"        [Warn] {lw}")
         else:
-            print(f"{label}: cached audio")
+            path = os.path.join(audio_dir, sha(provider, who, speed, pause, narration) + ttslib.extension(provider))
+            if a.no_cache or not os.path.exists(path):
+                print(f"{label}: synthesising ...")
+                ttslib.synthesize(provider, narration, kvoice if provider == "kokoro" else evoice, speed, path, pause)
+            else:
+                print(f"{label}: cached audio")
         dur = probe_duration(path)
-        words = whisper_words(path, narration, a.whisper_model) if use_whisper else []
+        if rec:
+            w = voicelib.length_warning(scene["id"], dur, narration, ttslib.WORDS_PER_SECOND)
+            if w:
+                print(f"        [Warn] {w}")
+        scene_whisper = not a.no_whisper and (rec is not None or provider != "none")
+        words = whisper_words(path, narration, a.whisper_model) if scene_whisper else []
         tokens = align.align_tokens(narration, words, dur)
 
         # steps: trigger phrase -> time inside the scene
@@ -235,8 +285,9 @@ def main():
     with open(os.path.join(ROOT, "build", "compiled.json"), "w") as f:
         json.dump(project, f, indent=2)
 
-    os.makedirs(os.path.join(ROOT, "out"), exist_ok=True)
-    align.write_srt(captions, os.path.join(ROOT, "out", f"{slug}.srt"))
+    out_dir = os.path.join(ROOT, a.out_dir or os.path.join("out", slug))
+    os.makedirs(out_dir, exist_ok=True)
+    align.write_srt(captions, os.path.join(out_dir, f"{slug}.srt"))
     chap = align.chapter_marks(project)
     meta = project.get("meta", {})
     lines = ([f"TITLE: {meta['title']}", ""] if meta.get("title") else []) + ([meta["description"], ""] if meta.get("description") else [])
@@ -244,10 +295,10 @@ def main():
         lines += ["Chapters:"] + [f"{align.fmt_time(t)} {title}" for t, title in chap] + [""]
     if meta.get("tags"):
         lines.append("Tags: " + ", ".join(meta["tags"]))
-    with open(os.path.join(ROOT, "out", f"{slug}_description.txt"), "w") as f:
+    with open(os.path.join(out_dir, f"{slug}_description.txt"), "w") as f:
         f.write("\n".join(lines) + "\n")
 
-    print(f"Compiled build/compiled.json ({project['durationSec']}s), public/voiceover.mp3, out/{slug}.srt")
+    print(f"Compiled build/compiled.json ({project['durationSec']}s), public/voiceover.mp3, {os.path.relpath(out_dir, ROOT)}/{slug}.srt")
 
 
 if __name__ == "__main__":
