@@ -1,6 +1,6 @@
 {
   "topic": "Apache Kafka",
-  "voice": "en-GB-RyanNeural",
+  "voice": "en-US-GuyNeural",
   "chapters": [
     {
       "id": "intro",
@@ -258,5 +258,10 @@
       "spring boot"
     ],
     "thumbnailText": "KAFKA IN 3 MIN"
-  }
+  },
+  "theme": "dark",
+  "showCaptions": false,
+  "kokoroVoice": "am_puck",
+  "kokoroSpeed": 1.1,
+  "kokoroPause": 0.18
 }

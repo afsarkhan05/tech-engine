@@ -168,6 +168,14 @@ def validate(project, root=None):
         return ["the file must contain a JSON object"], []
     if not isinstance(project.get("topic"), str) or not project["topic"].strip():
         E("topic: required string")
+    if project.get("theme", "dark") not in ("dark", "light"):
+        E("theme must be 'dark' or 'light'")
+    if not isinstance(project.get("showCaptions", False), bool):
+        E("showCaptions must be true or false")
+    if not 0.5 <= project.get("kokoroSpeed", 1.0) <= 1.6:
+        E("kokoroSpeed must be between 0.5 and 1.6")
+    if not 0 <= project.get("kokoroPause", 0.28) <= 1.0:
+        E("kokoroPause must be between 0 and 1 second")
     chapters = project.get("chapters")
     chapter_ids = set()
     if not isinstance(chapters, list) or not chapters:

@@ -6,8 +6,8 @@ import subprocess
 
 KOKORO_MODEL = "kokoro-v1.0.onnx"
 KOKORO_VOICES = "voices-v1.0.bin"
-DEFAULT_KOKORO_VOICE = "af_heart"
-DEFAULT_EDGE_VOICE = "en-GB-RyanNeural"
+DEFAULT_KOKORO_VOICE = "am_puck"
+DEFAULT_EDGE_VOICE = "en-US-GuyNeural"
 WORDS_PER_SECOND = 2.6
 
 
@@ -48,7 +48,7 @@ def _kokoro_engine():
     return _kokoro
 
 
-def synth_kokoro(text, voice, speed, out_path):
+def synth_kokoro(text, voice, speed, out_path, pause=0.28):
     """Sentence by sentence with fixed pauses, written as a 24 kHz wav."""
     import numpy as np
     import soundfile as sf
@@ -57,17 +57,18 @@ def synth_kokoro(text, voice, speed, out_path):
     for i, sentence in enumerate(split_sentences(text)):
         samples, sr = k.create(sentence, voice=voice, speed=speed, lang="en-us")
         if i:
-            parts.append(np.zeros(int(0.28 * sr), dtype=np.float32))
+            parts.append(np.zeros(int(pause * sr), dtype=np.float32))
         parts.append(samples.astype(np.float32))
     audio = np.concatenate([np.zeros(int(0.1 * sr), dtype=np.float32), *parts, np.zeros(int(0.15 * sr), dtype=np.float32)])
     sf.write(out_path, audio, sr)
 
 
-def synth_edge(text, voice, out_path):
+def synth_edge(text, voice, out_path, speed=1.0):
     import edge_tts
+    rate = f"{round((speed - 1) * 100):+d}%"
 
     async def go():
-        await edge_tts.Communicate(text, voice).save(out_path)
+        await edge_tts.Communicate(text, voice, rate=rate).save(out_path)
 
     asyncio.run(go())
 
@@ -81,11 +82,11 @@ def extension(provider):
     return ".wav" if provider in ("kokoro", "none") else ".mp3"
 
 
-def synthesize(provider, text, voice, speed, out_path):
+def synthesize(provider, text, voice, speed, out_path, pause=0.28):
     if provider == "kokoro":
-        synth_kokoro(text, voice, speed, out_path)
+        synth_kokoro(text, voice, speed, out_path, pause)
     elif provider == "edge":
-        synth_edge(text, voice, out_path)
+        synth_edge(text, voice, out_path, speed)
     elif provider == "none":
         synth_none(text, out_path)
     else:

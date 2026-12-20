@@ -156,6 +156,9 @@ export type VideoProject = {
   topic: string;
   channelName?: string;
   theme?: "dark" | "light";
+  showCaptions?: boolean; // default false; the .srt file is always written
+  kokoroSpeed?: number;
+  kokoroPause?: number;
   includeOutro?: boolean;
   fps?: number;
   tts?: "auto" | "kokoro" | "edge" | "none";

@@ -1,9 +1,9 @@
 {
   "topic": "Cache Stampede",
   "channelName": "SystemDesignHub",
-  "theme": "light",
+  "theme": "dark",
   "tts": "auto",
-  "kokoroVoice": "af_heart",
+  "kokoroVoice": "am_puck",
   "fps": 30,
   "targetMinutes": [
     1,
@@ -609,5 +609,9 @@
         }
       ]
     }
-  ]
+  ],
+  "showCaptions": false,
+  "kokoroSpeed": 1.1,
+  "kokoroPause": 0.18,
+  "voice": "en-US-GuyNeural"
 }

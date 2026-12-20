@@ -94,3 +94,22 @@ Put images in `public/images/` (PNG, 1920 px wide or more; the pipeline warns if
 
 From the repository root, on the `ai-studio` branch: `git apply --check json-explainer-update.patch`, then `git apply json-explainer-update.patch`,
 review with `git status` / `git diff`, then `git add -A && git commit`. Run `npm install` afterwards to refresh `package-lock.json`.
+
+## Look, captions and voice settings (top level of the topic JSON)
+
+| setting | default | meaning |
+|---|---|---|
+| `theme` | `dark` | `dark` (black) or `light` (white) |
+| `showCaptions` | `false` | burn word-by-word captions into the video; `out/<name>.srt` is always written for YouTube upload |
+| `kokoroVoice` | `am_puck` | offline voice; male options: `am_puck`, `am_michael`, `am_fenrir`, `am_liam`, `am_eric`, `am_adam` |
+| `kokoroSpeed` | `1.0` | 1.08-1.15 sounds more energetic |
+| `kokoroPause` | `0.28` | seconds of silence between sentences; 0.15-0.2 is snappier |
+
+Run `python3 tools/voice_samples.py` to hear the male voices, then pick one.
+
+## YouTube monetization checklist
+
+- Make each video genuinely different: your own script, insight and numbers, and a varied mix of layouts. Do not upload many near-identical template videos.
+- Use music you have a licence for (YouTube Audio Library or CC0), and screenshots you own or may use; blur secrets.
+- Mark invented numbers as illustrative. Do not copy other channels' scripts or diagrams.
+- Realistic AI content must be disclosed in YouTube Studio ("AI use"); when unsure, tick it.

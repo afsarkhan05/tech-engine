@@ -138,6 +138,7 @@ def main():
     kvoice = project.get("kokoroVoice", ttslib.DEFAULT_KOKORO_VOICE)
     evoice = project.get("voice", ttslib.DEFAULT_EDGE_VOICE)
     speed = project.get("kokoroSpeed", 1.0)
+    pause = project.get("kokoroPause", 0.28)
     who = kvoice if provider == "kokoro" else evoice
     use_whisper = not a.no_whisper and provider != "none"
     print(f"[TTS]   provider: {provider} ({who}); word alignment: {'whisper ' + a.whisper_model if use_whisper else 'off (even spread)'}")
@@ -160,10 +161,10 @@ def main():
             print(f"{label}: silent {dur:.1f}s")
             continue
 
-        path = os.path.join(audio_dir, sha(provider, who, speed, narration) + ttslib.extension(provider))
+        path = os.path.join(audio_dir, sha(provider, who, speed, pause, narration) + ttslib.extension(provider))
         if a.no_cache or not os.path.exists(path):
             print(f"{label}: synthesising ...")
-            ttslib.synthesize(provider, narration, kvoice if provider == "kokoro" else evoice, speed, path)
+            ttslib.synthesize(provider, narration, kvoice if provider == "kokoro" else evoice, speed, path, pause)
         else:
             print(f"{label}: cached audio")
         dur = probe_duration(path)

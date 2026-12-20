@@ -408,6 +408,7 @@ const DiagramCanvas: React.FC<{
 
 export const UniversalExplainer: React.FC<VideoProject> = (data) => {
   applyTheme(data.theme);
+  const showCaptions = data.showCaptions ?? false; // captions are still exported as out/<name>.srt
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const timeSec = frame / fps;
@@ -903,7 +904,7 @@ export const UniversalExplainer: React.FC<VideoProject> = (data) => {
       {currentScene.footer && (
         <div
           style={{
-            position: "absolute", left: 0, right: 0, bottom: 158, display: "flex", justifyContent: "center",
+            position: "absolute", left: 0, right: 0, bottom: showCaptions ? 158 : 36, display: "flex", justifyContent: "center",
             opacity: reveal(sceneTime, currentScene.footerAtSec ?? 2, 0.5) * sceneFade,
             transform: `translateY(${(1 - reveal(sceneTime, currentScene.footerAtSec ?? 2, 0.5)) * 18}px)`,
           }}
@@ -919,26 +920,8 @@ export const UniversalExplainer: React.FC<VideoProject> = (data) => {
         </div>
       )}
 
-      {/* Takeaway footer (scene.footer): appears when its trigger phrase is spoken, default ~70% into the narration */}
-      {currentScene.footer && currentScene.layout !== "outro" && (
-        <div
-          style={{
-            position: "absolute", left: 0, right: 0, bottom: 150, display: "flex", justifyContent: "center",
-            opacity: interpolate(sceneTime - (currentScene.footerAtSec ?? 2), [0, 0.45], [0, 1], clamp01),
-            transform: `translateY(${interpolate(sceneTime - (currentScene.footerAtSec ?? 2), [0, 0.45], [18, 0], clamp01)}px)`,
-          }}
-        >
-          <div
-            style={{
-              fontSize: 30, fontWeight: 700, color: PALETTE.blue, backgroundColor: `${PALETTE.blue}18`,
-              border: `2px solid ${PALETTE.blue}`, borderRadius: 14, padding: "10px 30px",
-            }}
-          >
-            {currentScene.footer}
-          </div>
-        </div>
-      )}
-
+      {showCaptions && (
+        <>
       {/* WORD-BY-WORD CAPTIONS. Words are inline-blocks separated by real spaces so long phrases WRAP
           (bare adjacent inline spans have no break opportunity and ran off the right edge of the frame). */}
       <div
@@ -971,6 +954,8 @@ export const UniversalExplainer: React.FC<VideoProject> = (data) => {
           </div>
         )}
       </div>
+        </>
+      )}
     </AbsoluteFill>
   );
 };
