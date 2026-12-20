@@ -39,6 +39,13 @@ def probe_duration(path):
     return float(out.decode().strip())
 
 
+def image_size(path):
+    out = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                   "stream=width,height", "-of", "csv=p=0", path]).decode().strip()
+    w, h = out.split(",")[:2]
+    return int(w), int(h)
+
+
 def load_samples(path, sr=16000):
     import numpy as np
     raw = subprocess.check_output(["ffmpeg", "-nostdin", "-i", path, "-f", "f32le", "-ac", "1",
@@ -109,7 +116,7 @@ def main():
 
     with open(a.topic) as f:
         project = json.load(f)
-    errors, warnings = val.validate(project)
+    errors, warnings = val.validate(project, ROOT)
     for w in warnings:
         print(f"[Lint]  {w}")
     if errors:
@@ -185,7 +192,12 @@ def main():
             scene["points"] = align.to_items(scene["points"])
         for col in scene.get("columns") or []:
             col["items"] = align.to_items(col.get("items", []))
-        lists = [("matrixRows", 0.1, 0.9), ("stats", 0.0, 0.85), ("bars", 0.0, 0.9), ("series", 0.05, 0.9),
+        img = scene.get("image")
+        if img and not img.startswith("http"):
+            scene["imageWidth"], scene["imageHeight"] = image_size(os.path.join(ROOT, "public", img))
+            if scene["imageWidth"] < 1280:
+                print(f"        [Warn] '{scene['id']}': {img} is only {scene['imageWidth']}px wide and will look soft; use 1920px or more")
+        lists = [("callouts", 0.05, 0.95), ("matrixRows", 0.1, 0.9), ("stats", 0.0, 0.85), ("bars", 0.0, 0.9), ("series", 0.05, 0.9),
                  ("messages", 0.08, 0.95), ("points", 0.0, 0.92), ("events", 0.05, 0.95)]
         for key, lo, hi in lists:
             if scene.get(key):

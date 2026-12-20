@@ -37,6 +37,7 @@ Scene layouts (`layout`):
 | `stats` | big numbers, before/after | `stats[{value,label,before,delta,status}]` |
 | `chart` | bar or line | `mode`, `bars` / `series` + `xLabels`, `unit` |
 | `comparison` | trade-offs, 2-3 columns | `columns[{heading,status,items}]` |
+| `screenshot` | a real screenshot with highlights and zoom | `image`, `frame`, `url`, `callouts` |
 | `timeline` | threads, locks, request waterfalls | `lanes`, `events[{lane,label,start,width,status}]` |
 | `bullets` | checklist / takeaways | `points` |
 | `matrix` | comparison grid | `matrixColumns`, `matrixRows` |
@@ -65,3 +66,31 @@ Matrix rows reveal one by one; give a row a `trigger` phrase, or they are spread
 ## Tests
 
 `python3 -m pytest tests -q` covers alignment with spelling differences, trigger search, validation and chapters.
+
+## Screenshots
+
+Put images in `public/images/` (PNG, 1920 px wide or more; the pipeline warns if smaller) and add a `screenshot` scene:
+
+```json
+{
+  "id": "dashboard", "chapterId": "results", "layout": "screenshot",
+  "image": "images/grafana.png", "frame": "browser", "url": "grafana.example.com/d/db-overview",
+  "narration": "Database CPU spikes the moment the key expires. The connection pool sits at its limit. Alert on both.",
+  "callouts": [
+    { "x": 2, "y": 16, "w": 62, "h": 46, "label": "CPU spike", "status": "red", "zoom": true, "trigger": "Database CPU spikes" },
+    { "x": 66, "y": 16, "w": 32, "h": 46, "label": "Pool exhausted", "status": "yellow", "zoom": true, "trigger": "connection pool" },
+    { "reset": true, "trigger": "Alert on both" }
+  ]
+}
+```
+
+- `x, y, w, h` are percentages of the image (0-100), measured from its top-left corner.
+- A callout appears when its `trigger` phrase is spoken; `zoom: true` also pans/zooms into it, `reset: true` zooms back out.
+- `frame`: `browser` (address bar with `url`), `window`, or `none`. Remote `http(s)` image URLs also work.
+- Tips: crop to the relevant part, redact secrets/tokens/emails, and prefer dark-mode screenshots with the dark theme.
+- `tools/make_sample_screenshot.py` regenerates the made-up sample dashboard in `public/images/`.
+
+## Applying this update with git
+
+From the repository root, on the `ai-studio` branch: `git apply --check json-explainer-update.patch`, then `git apply json-explainer-update.patch`,
+review with `git status` / `git diff`, then `git add -A && git commit`. Run `npm install` afterwards to refresh `package-lock.json`.

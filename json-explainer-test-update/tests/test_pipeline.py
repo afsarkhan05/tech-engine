@@ -180,3 +180,18 @@ def test_new_layout_trigger_warnings():
     scenes["checklist"]["points"][1]["trigger"] = "never spoken words"
     _, warnings = validate.validate(p)
     assert any("never spoken words" in w for w in warnings)
+
+
+def test_screenshot_layout_validation():
+    root = os.path.dirname(HERE)
+    p = load("cache-stampede.json")
+    assert validate.validate(p, root)[0] == []
+    sc = next(s for s in p["scenes"] if s["id"] == "dashboard")
+    sc["image"] = "images/missing.png"
+    sc["callouts"][0]["w"] = 140
+    sc["callouts"][1]["status"] = "purple"
+    sc["frame"] = "phone"
+    errors, _ = validate.validate(p, root)
+    text = "\n".join(errors)
+    for needle in ("not found", "needs w as a percent", "unknown status 'purple'", "frame must be"):
+        assert needle in text, needle

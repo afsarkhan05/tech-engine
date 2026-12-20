@@ -3,11 +3,12 @@
 validate(project) -> (errors, warnings). Errors would crash or silently break the render; warnings are
 quality lint (unmatched triggers, text that will not fit, narration length, estimated video length).
 """
+import os
 import re
 
 from pipeline_lib.align import find_phrase, norm
 
-LAYOUTS = {"chapter", "split", "diagram", "matrix", "title", "stats", "sequence", "chart", "bullets", "comparison", "timeline", "outro"}
+LAYOUTS = {"chapter", "split", "diagram", "matrix", "title", "stats", "sequence", "chart", "bullets", "comparison", "timeline", "outro", "screenshot"}
 COLORS = {"default", "green", "yellow", "red", "blue"}
 ICONS = {"globe", "server", "db", "queue", "cloud", "lock", "code", "shield"}
 ROW_STATES = {"pending", "committed", "rolledback", "info"}
@@ -38,7 +39,7 @@ def _check_triggers(tag, items, narration, W):
             last = max(last, pos)
 
 
-def _validate_extra_layouts(sc, layout, tag, E, W):
+def _validate_extra_layouts(sc, layout, tag, E, W, root=None):
     narration = sc.get("narration", "") if isinstance(sc.get("narration", ""), str) else ""
     status_ok = lambda v: v is None or v in COLORS  # noqa: E731
 
@@ -123,6 +124,28 @@ def _validate_extra_layouts(sc, layout, tag, E, W):
                 E(f"{tag}: every column needs a heading")
             if not c.get("items"):
                 E(f"{tag}: column '{c.get('heading')}' needs items")
+    elif layout == "screenshot":
+        img = sc.get("image")
+        if not img:
+            E(f"{tag}: screenshot layout needs image (a file under public/, e.g. images/dashboard.png)")
+        elif root and not re.match(r"https?://", img) and not os.path.exists(os.path.join(root, "public", img)):
+            E(f"{tag}: image file public/{img} not found")
+        if sc.get("frame", "browser") not in ("browser", "window", "none"):
+            E(f"{tag}: frame must be browser, window or none")
+        calls = sc.get("callouts") or []
+        for i, c in enumerate(calls, start=1):
+            if c.get("reset"):
+                continue
+            for k in ("x", "y", "w", "h"):
+                if not isinstance(c.get(k), (int, float)) or not 0 <= c[k] <= 100:
+                    E(f"{tag}: callout {i} needs {k} as a percent 0-100 of the image")
+            if all(isinstance(c.get(k), (int, float)) for k in ("x", "y", "w", "h")):
+                if c["x"] + c["w"] > 100.5 or c["y"] + c["h"] > 100.5:
+                    W(f"{tag}: callout {i} extends past the edge of the image")
+            if len(c.get("label", "")) > 32:
+                W(f"{tag}: callout {i} label is longer than 32 chars")
+        check_status(calls, "callout")
+        _check_triggers(tag, calls, narration, W)
     elif layout == "timeline":
         lanes, events = sc.get("lanes") or [], sc.get("events") or []
         lane_ids = {l.get("id") for l in lanes}
@@ -137,7 +160,7 @@ def _validate_extra_layouts(sc, layout, tag, E, W):
         _check_triggers(tag, events, narration, W)
 
 
-def validate(project):
+def validate(project, root=None):
     errors, warnings = [], []
     E, W = errors.append, warnings.append
 
@@ -218,7 +241,7 @@ def validate(project):
                     if c.get("tone") not in (None, *TONES):
                         E(f"{tag}: matrixRows[{ri}] unknown tone '{c.get('tone')}' (valid: {', '.join(sorted(TONES))})")
 
-        _validate_extra_layouts(sc, layout, tag, E, W)
+        _validate_extra_layouts(sc, layout, tag, E, W, root)
 
         for n in nodes:
             nid = n.get("id")

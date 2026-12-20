@@ -89,12 +89,20 @@ export type Column = { heading: string; status?: ThemeColor; items: Point[] };
 export type Lane = { id: string; label: string };
 export type TimelineEvent = Timed & { lane: string; label: string; start?: number; width?: number; status?: ThemeColor };
 
+export type Callout = Timed & {
+  x?: number; y?: number; w?: number; h?: number; // percent of the image (0-100)
+  label?: string;
+  status?: ThemeColor;
+  zoom?: boolean; // zoom into this region when it appears
+  reset?: boolean; // zoom back out (no highlight drawn)
+};
+
 export type Scene = {
   id: string;
   chapterId: string;
   layout:
     | "chapter" | "split" | "diagram" | "matrix"
-    | "title" | "stats" | "sequence" | "chart" | "bullets" | "comparison" | "timeline" | "outro";
+    | "screenshot" | "title" | "stats" | "sequence" | "chart" | "bullets" | "comparison" | "timeline" | "outro";
   narration: string;
   startSec?: number;
   endSec?: number;
@@ -119,6 +127,13 @@ export type Scene = {
   footer?: string;
   footerTrigger?: string;
   footerAtSec?: number;
+  // screenshot
+  image?: string; // file under public/, e.g. "images/grafana.png"
+  frame?: "browser" | "window" | "none";
+  url?: string;
+  callouts?: Callout[];
+  imageWidth?: number; // filled in by pipeline.py
+  imageHeight?: number;
   // stats, sequence, chart, bullets, comparison, timeline
   stats?: StatCard[];
   actors?: Actor[];

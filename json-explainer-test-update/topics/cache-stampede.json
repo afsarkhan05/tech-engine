@@ -539,6 +539,52 @@
       ]
     },
     {
+      "id": "dashboard",
+      "chapterId": "results",
+      "layout": "screenshot",
+      "image": "images/sample-dashboard.png",
+      "frame": "browser",
+      "url": "grafana.example.com/d/db-overview",
+      "footer": "Alert on all three signals",
+      "narration": "This is what it looks like on your dashboard. Database CPU spikes the moment the key expires. The connection pool sits at its limit, with thousands of threads waiting. And p99 latency jumps from milliseconds to seconds. Alert on all three.",
+      "callouts": [
+        {
+          "x": 2,
+          "y": 16,
+          "w": 62,
+          "h": 46,
+          "label": "CPU spike",
+          "status": "red",
+          "zoom": true,
+          "trigger": "Database CPU spikes"
+        },
+        {
+          "x": 66,
+          "y": 16,
+          "w": 32,
+          "h": 46,
+          "label": "Pool exhausted",
+          "status": "yellow",
+          "zoom": true,
+          "trigger": "connection pool sits"
+        },
+        {
+          "x": 2,
+          "y": 66,
+          "w": 48,
+          "h": 30,
+          "label": "p99 latency",
+          "status": "red",
+          "zoom": true,
+          "trigger": "p99 latency jumps"
+        },
+        {
+          "reset": true,
+          "trigger": "Alert on all three"
+        }
+      ]
+    },
+    {
       "id": "checklist",
       "chapterId": "results",
       "layout": "bullets",
