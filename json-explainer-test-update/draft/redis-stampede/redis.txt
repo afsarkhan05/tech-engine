@@ -1,0 +1,1179 @@
+Chapter 1 — The incident:
+A product page is suddenly slow. Redis is healthy. PostgreSQL is overloaded.
+The team discovers that one expired cache key triggered thousands of duplicate database queries.
+
+Scene 1 — The 4 AM production incident
+Layout: Title
+Possible Narration:
+It's four in the morning. Your product page is suddenly taking five seconds to load.
+Then requests start timing out. Your team checks the infrastructure. The application is running. Redis is healthy.
+But PostgreSQL is struggling under an unexpected load. What happened? The answer starts with one expired cache key.
+
+Visual direction:
+- Dark production monitoring background.
+- Large title: 3:00 AM — PRODUCTION INCIDENT
+- Subtitle: Redis healthy. Database overloaded.
+- Red alert animation.
+- Reveal the words ONE EXPIRED KEY at the end.
+
+Scene 2 — The numbers don't make sense
+Layout: stats
+Purpose: Show the scale of the incident, while making it clear these are hypothetical numbers.
+Possible Narration: Imagine this product page normally handles forty thousand requests per second.
+Almost all of them are served from Redis. Then a popular cache entry expires.
+Thousands of requests suddenly miss the cache. Database queries multiply,
+connection pools fill up, and p99 latency jumps from a few milliseconds to several seconds.
+The traffic did not suddenly increase. The cache hit rate collapsed.
+
+Visual values (May be tables or something more visual):
+Metric	                    Before	        During incident
+Incoming requests	        40,000/sec	    40,000/sec
+Cache hit rate	            99%	            Near 0% for hot key
+Database query load	        Low	            Massive spike
+API p99 latency	            5 ms	        4,800 ms
+
+Scene 3 — The architecture before the failure
+Layout: diagram
+Purpose: Give viewers the minimum background needed to understand the incident.
+Possible Narration:
+The application uses a common pattern called cache-aside. Every request checks Redis first.
+If the data exists, Redis returns it quickly. If the key is missing, the application queries PostgreSQL,
+returns the result, and stores it in Redis with an expiration time.
+This works extremely well most of the time. But there is one dangerous moment: when a popular key expires.
+
+Visual Architecture
+
+Scene 4 — The moment everything changes (Cache Stampede)
+Layout: sequence
+Purpose: End the opening with the actual failure mechanism and create a transition into Chapter 2.
+Possible Narration:
+Now imagine that one key expires while thousands of requests are arriving.
+The first request misses Redis and starts loading the data from PostgreSQL.
+Before that query finishes, hundreds of other requests also miss the same key.
+They all start their own database queries.
+Nobody coordinates the rebuild. This is a cache stampede. And now, let's see exactly why it happens.
+
+Visual sequence:
+1. Redis key: product:42 — expires.
+2. Request 1 — cache miss.
+3. Request 2 — cache miss.
+4. Request 3 — cache miss.
+5. Hundreds of requests converge on PostgreSQL.
+6. Final screen: CACHE STAMPEDE.
+
+Chapter 2 — Understanding Cache-Aside
+Scene 5 — What is Cache-Aside?
+Layout: diagram
+Possible Narration:
+Before fixing the problem, let's understand the caching strategy behind it.
+Cache-aside is one of the most commonly used caching patterns in backend applications.
+The application manages the cache itself. When a request arrives, it first checks Redis for the required data.
+If the data exists, the application returns it immediately. If it doesn't, the application retrieves the data from the primary database and populates the cache.
+Redis doesn't automatically know which database records your application needs. Your application controls when to read, populate, update, and invalidate cached data.
+
+Visual direction
+- Spring Boot Application
+- Redis Cache
+- PostgreSQL Database
+- Highlight that the application controls cache operations.
+- Animate the request flowing through the application.
+
+Scene 6 — Cache Hit: The Fast Path
+Layout: sequence
+Possible Narration:
+Let's start with the ideal scenario: a cache hit.
+A customer requests product 421. The application generates a cache key, such as product colon 421, and checks Redis.
+Redis finds the entry and returns the cached product.
+The application sends the response without querying PostgreSQL.
+This reduces database traffic, avoids repeated data retrieval, and usually provides much lower latency.
+In this example, the database is completely bypassed for this request.
+
+Visual direction
+Animate:
+Client → Spring Boot → Redis → Spring Boot → Client
+
+Show:
+- Key: product:421
+- Result: HIT
+- PostgreSQL: no query
+- Example Redis response: 2 ms
+
+Scene 7 — Cache Miss: Loading from the Database
+Layout: sequence
+Narration:
+Now consider a cache miss.
+
+The application checks Redis, but the requested key doesn't exist.
+The application then queries PostgreSQL, retrieves the product, and writes the result into Redis.
+Finally, it returns the product to the customer.
+The next request for the same product can now be served directly from Redis.
+This is the normal cache-aside loading process.
+But notice something important: the application performs the database query before the cache is populated.
+
+Visual direction
+Animate:
+Client → Spring Boot → Redis MISS → PostgreSQL SELECT → Redis SET → Client
+
+Show SQL:
+SELECT id, name, price
+FROM products
+WHERE id = 421;
+
+Then:
+SET product:421 <serialized-product> EX 300
+
+"Illustrative Redis command. The actual application may use a Redis client abstraction."
+
+Scene 8 — TTL: The Expiration Mechanism
+Layout: timeline
+Narration:
+To prevent cached data from remaining indefinitely, applications commonly assign a time to live, or TTL, to cache entries.
+For example, product 421 might be cached for five minutes.
+Redis automatically expires the key when its expiration time is reached.
+The next request finds no cached entry and triggers the cache-miss loading process again.
+TTL is useful for controlling how long cached data remains available, but it introduces an important question.
+What happens when hundreds or thousands of requests arrive just after the same popular key expires?
+
+Visual direction
+
+Timeline:
+- 00:00 — Cache populated
+- 02:00 — Cache hit
+- 04:59 — Cache hit
+- 05:00 — TTL expires
+- 05:01 — Multiple requests encounter cache miss
+Show key:
+
+product:421 | TTL: 300 seconds
+
+Scene 9 — The Hidden Concurrency Problem
+Layout: comparison
+Narration:
+Here's the important limitation of basic cache-aside.
+It doesn't guarantee that only one request will rebuild a missing cache entry.
+Imagine ten application requests arriving simultaneously after product 421 expires.
+All ten check Redis. All ten see a cache miss.
+All ten independently execute the same database query.
+All ten may then attempt to populate the same Redis key.
+The application has no coordination mechanism preventing duplicate work.
+With a few requests, this might not matter. With thousands of concurrent
+requests across multiple application instances, it can become a serious database overload problem.
+This is the concurrency gap that leads to a cache stampede.
+
+Visual direction
+
+Split-screen comparison:
+- Left: Normal cache hit — one Redis lookup, no database query.
+- Right: Ten concurrent misses — ten database queries for the same key.
+End with:
+
+CACHE-ASIDE ≠ REQUEST COORDINATION
+
+Chapter 3 — How a Cache Stampede Actually Happens
+Scene 10 — One Key, Hundreds of Requests
+Layout: sequence
+Narration:
+Let's zoom into the exact moment the stampede begins.
+Imagine product 421 is a popular product receiving thousands of requests every second.
+Its Redis entry expires.
+The first request checks Redis and gets a cache miss. It starts a database query to reload the product.
+But that query takes 150 milliseconds.
+During those 150 milliseconds, hundreds of other requests arrive. They also check Redis.
+The key is still missing because the first request hasn't populated it yet.
+Every one of those requests independently starts another database query.
+The problem isn't that Redis is slow. The problem is that the application allows every concurrent
+request to perform the same expensive work.
+
+Visual direction
+
+Animate a single Redis key expiring. Show request lanes R1 through R8 arriving before the first database query finishes.
+Every lane receives MISS and sends a query to PostgreSQL.
+
+Final reveal: ONE KEY → MANY DATABASE QUERIES.
+Show eight representative requests rather than claiming that eight is the actual production concurrency.
+
+Scene 11 — The Race Condition
+Layout: timeline
+Narration:
+This is a race condition.
+Each request performs two separate operations: check whether the cache entry exists, and if it doesn't,
+load the data and populate the cache.
+Those operations are not atomic as a complete application workflow. Request A checks Redis and sees a miss.
+Before A finishes loading the database record, request B checks Redis and also sees a miss.
+Neither request knows that the other is already rebuilding the same key.
+This is why simply checking Redis before querying PostgreSQL does not prevent duplicate database work.
+The application needs an additional coordination mechanism if it wants to ensure that only one request performs the rebuild.
+
+
+
+
+Visual direction
+
+Two synchronized lanes:
+Request A	    Request B
+Redis GET
+MISS
+	            Redis GET
+	            MISS
+
+PostgreSQL SELECT
+	            PostgreSQL SELECT
+Redis SET
+	            Redis SET
+
+Highlight the interval between MISS and SET as the race window.
+
+Scene 12 — Multiple Application Instances Make It Worse
+Layout: diagram
+Narration:
+Now let's introduce a realistic production architecture.
+Your application isn't running as a single process. It runs across multiple instances behind a load balancer, perhaps with ten Kubernetes pods.
+All these instances share the same Redis cluster and PostgreSQL database.
+When product 421 expires, requests are distributed across the application pods.
+Pod one sees a miss. Pod two sees a miss. Pod three sees a miss.
+Even if each pod has its own local coordination mechanism, that coordination only protects requests inside that particular process.
+It does not automatically coordinate the other pods.
+So a local single-flight mechanism can reduce duplicate work within one instance, but it cannot guarantee one rebuild across the entire application fleet.
+
+Visual direction
+
+Show:
+- Load balancer
+- 10 Spring Boot pods
+- One shared Redis
+- One PostgreSQL primary
+Animate simultaneous misses from several pods.
+
+Display:
+LOCAL COORDINATION ≠ GLOBAL COORDINATION
+
+Scene 13 — Database Connection Pool Exhaustion
+Layout: chart
+Narration:
+Now the database begins to feel the impact.
+Suppose each application pod has a database connection pool configured with 30 connections.
+Across ten pods, that's a potential total of 300 application database connections.
+When hundreds of concurrent cache misses arrive, requests compete for those connections.
+Some requests acquire a connection and execute queries. Others wait in the connection pool.
+As the queue grows, request latency increases.
+Eventually, requests may time out while waiting for a connection.
+And here's the dangerous part: the application can become unhealthy even though Redis is functioning correctly.
+A cache stampede can turn a single missing cache entry into a database connection-pool exhaustion incident.
+
+Visual direction
+
+Show ten pods with connection pools. Animate available connections being consumed, followed by waiting requests and timeouts.
+
+Example dashboard:
+- Configured connections: 300 total across ten pods
+- Active connections: rising toward 300
+- Pending connection requests: rising
+- Connection acquisition latency: rising
+Illustrative pool configuration and metrics. Actual capacity depends on database limits and other clients.
+
+Scene 14 — Retry Amplification Makes It Worse
+Layout: sequence
+Narration:
+Now imagine the database is already struggling.
+
+Some queries exceed their timeout limits. The application returns errors to clients. But clients or upstream services may automatically retry failed requests.
+
+Those retries generate even more traffic against the same missing cache key.
+
+The original cache miss has now created additional database queries, and the retries are adding more load while the database is least capable of handling it.
+
+This is called retry amplification.
+
+Retries are not inherently bad, but uncontrolled retries can turn a temporary overload into a much larger incident.
+
+This is why production systems need bounded retries, exponential backoff, jitter, and clear retry limits.
+
+Visual direction
+
+Animate this progression:
+1. Original requests: 100.
+2. Database queries begin timing out.
+3. Failed requests trigger retries.
+4. Additional requests reach the application.
+5. Database query volume increases again.
+Show:
+
+CACHE MISS → DB OVERLOAD → TIMEOUT → RETRY → MORE DB LOAD
+
+Use illustrative numbers rather than implying a universal retry multiplier.
+Scene 15 — The Cascading Failure
+Layout: diagram
+Narration:
+At this point, the incident can spread beyond the original cache key.
+
+Database connections are exhausted. Request queues grow. Application threads spend more time waiting for database responses.
+
+Some requests begin timing out at the API gateway. Others fail inside the application.
+
+As latency increases, more requests remain in flight for longer periods. That increases resource consumption and makes the application even less responsive.
+
+Eventually, unrelated endpoints that also depend on PostgreSQL may start failing.
+
+A problem that started with one expired Redis key can now affect the entire backend.
+
+This is a cascading failure: one overloaded dependency causes failures across other parts of the system.
+
+Visual direction
+
+Build an animated failure chain:
+Redis hot key expires -> Concurrent database queries -> Connection pool exhausted -> Request queues and timeouts -> Multiple backend endpoints failing
+
+Show the important distinction: PostgreSQL may be the first overloaded dependency, but the failure can propagate into the application and API layer.
+
+Scene 16 — Why Recovery Is Not Always Immediate
+Layout: timeline
+Narration:
+Now comes another easily overlooked problem: recovery.
+
+Suppose the database recovers or the application restarts after the initial incident.
+
+The Redis key may still be missing. A large number of incoming requests can immediately attempt to rebuild it again.
+
+If application instances restart together, other cache entries may also be missing or expire around the same time.
+
+The system can enter another overload cycle before it has fully recovered.
+
+This is why resolving the immediate database overload is not enough.
+
+We also need to control incoming concurrency, prevent repeated cache rebuilds, and protect the database while the system recovers.
+
+In the next chapter, we'll investigate how engineers identify this incident using application metrics, Redis monitoring, database statistics, and distributed traces.
+
+Visual direction
+
+Show two timelines:
+- First incident: cache expires → DB overload → recovery.
+- Second incident: traffic resumes → cache still cold → another burst.
+End with:
+
+RECOVERY WITHOUT LOAD CONTROL CAN TRIGGER ANOTHER FAILURE
+
+Chapter 4 — Diagnosing a Cache Stampede in Production
+Scene 17 — The Production Alert
+Layout: screenshot
+Narration:
+Your monitoring system sends an alert: API p99 latency has increased dramatically.
+
+You open the production dashboard.
+Request volume looks relatively stable, but error rates are increasing. Database connection utilization is
+approaching its configured limit, and request latency is climbing.
+At this point, you know the backend is under pressure, but you don't yet know why.
+Is this a traffic spike? A slow database query? A Redis problem? Or something happening inside the application?
+The first rule of incident investigation is simple: don't jump to a conclusion based on one metric. Correlate multiple signals.
+
+Visual direction
+
+Create a simulated Grafana-style dashboard with four panels:
+- API request rate: relatively stable.
+- API p99 latency: sharp increase.
+- HTTP 5xx rate: increasing.
+- Database connections in use: approaching maximum.
+Use a common timeline so viewers can correlate when the changes begin.
+Illustrative monitoring dashboard, not a real production capture.
+
+Scene 18 — Check Redis Before Blaming the Database
+Layout: split
+Narration:
+Next, inspect Redis.
+
+Look at cache hit rate, cache misses, key expirations, command latency, and Redis CPU utilization.
+Suppose Redis command latency remains low, and the Redis server itself appears healthy. But the application's cache hit rate suddenly drops while misses increase sharply.
+That is an important clue.
+The database may be overloaded because the application is sending it more queries, not because PostgreSQL suddenly became slower.
+Also remember that Redis key-expiration metrics are usually aggregate measurements. A rise in expired keys doesn't prove that one particular hot key caused the incident.
+We need application-level evidence to connect the misses to the affected key or cache namespace.
+
+Visual direction
+
+Two-panel comparison:
+Redis signal	            Example observation
+Command latency	            Normal
+Redis CPU	                Normal
+Cache hit ratio	            Drops sharply
+Cache misses	            Increase sharply
+Expiration activity	        Elevated
+
+Highlight:
+
+REDIS HEALTHY ≠ CACHE WORKLOAD HEALTHY
+
+Scene 19 — Investigate PostgreSQL and Connection Pools
+Layout: screenshot
+Narration:
+Now move to PostgreSQL and the application's connection pool.
+Check how many connections are active, how many are idle, how many requests are waiting for a connection, and how long connection acquisition takes.
+On PostgreSQL, inspect active sessions, query execution time, wait events, and the queries consuming the most resources.
+For example, you might discover hundreds of similar SELECT queries against the products table, all requesting the same product ID.
+That is a much stronger clue than simply observing high database CPU.
+You should also check whether these queries are actually executing slowly or whether requests are mostly waiting for available connections.
+The distinction matters because the solution for expensive SQL is different from the solution for excessive concurrent queries.
+
+Visual direction
+
+Create a simulated PostgreSQL and HikariCP monitoring dashboard.
+
+Show:
+Metric	                            Illustrative observation
+Maximum pool size	                    30
+Active connections	                    30
+Idle connections	                    0
+Pending connection requests	            180
+Connection acquisition latency	        Increasing
+Similar product queries	                Repeated
+
+Show a PostgreSQL activity panel with repeated queries:
+
+SELECT id, name, price
+FROM products
+WHERE id = 421;
+
+Highlight the repeated query pattern.
+
+Technical detail for the visual: Use HikariCP metrics for application-side connection-pool utilization.
+Use PostgreSQL activity statistics to inspect database sessions.
+They measure different things and should not be presented as interchangeable.
+
+Scene 20 — Find the Problem in Application Traces
+Layout: diagram
+Narration:
+Next, inspect distributed traces.
+
+A typical request might contain a Redis GET operation followed by a PostgreSQL SELECT operation.
+During a stampede, you may find many requests following the same sequence: Redis returns a miss, and each request independently executes the same database query.
+Compare traces for requests arriving during the same time window. Look for repeated cache keys, similar SQL statements, and overlapping database operations.
+You can also inspect Spring Boot thread dumps to see whether application threads are blocked while waiting for database connections or other dependencies.
+Now you have evidence connecting the cache misses to duplicate database work.
+This is where observability becomes valuable: it helps you move from symptoms to a defensible root-cause hypothesis.
+
+Visual direction
+
+Create a simulated distributed tracing view with three overlapping requests.
+Distributed trace — product request
+
+Illustrative trace timeline
+Request A
+Redis GET → MISS
+                    PostgreSQL SELECT
+
+
+
+Request B
+Redis GET → MISS
+                        PostgreSQL SELECT
+
+
+Request C
+Redis GET → MISS
+                                PostgreSQL SELECT
+
+
+Three overlapping requests independently execute the same database operation.
+
+Show a thread-dump excerpt as a secondary visual:
+
+HikariPool-1 connection acquisition
+Waiting for database connection
+
+Important: don't claim every thread waiting on a connection is a cache stampede. Correlate the thread state with traces, pool metrics, and query patterns.
+
+Scene 21 — Confirm the Root Cause, Not Just the Symptoms
+Layout: comparison
+Narration:
+Before declaring a cache stampede, rule out other possible causes.
+
+A genuine traffic spike usually shows a corresponding increase in incoming request volume.
+
+A slow database query may show a small number of expensive queries consuming significant execution time.
+
+A cache stampede can look different: incoming traffic may remain relatively stable, while a large number of concurrent cache misses trigger duplicate database queries for the same data.
+
+Correlate the cache metrics, application traces, and database activity over the same time window.
+
+If possible, reproduce the behavior in a controlled load test.
+
+Once you establish that concurrent requests are rebuilding the same missing cache entry, you have a much stronger root-cause diagnosis.
+
+Now let's examine the defenses that can prevent this problem.
+
+Visual direction
+
+Create a three-column diagnostic comparison:
+Signal	                    Traffic spike	            Slow SQL	                Cache stampede
+Incoming requests	        Higher	                    May be normal	            May be normal
+Cache misses	            Not necessarily	            Not necessarily	            Often sharply higher
+DB query pattern	        More varied	                Expensive queries	        Repeated same-key queries
+DB latency	                May increase	            High for affected queries	May increase from concurrency
+Main investigation	        Traffic sources	            Query plans	                Cache-miss coordination
+
+End with:
+
+CORRELATE THE EVIDENCE BEFORE CHOOSING THE FIX
+These are diagnostic patterns, not absolute rules. Real incidents can combine multiple causes.
+
+
+One improvement I strongly recommend for our actual video
+Don't just show attractive monitoring dashboards. Let's make the dashboards technically meaningful.
+
+For the eventual Spring Boot demonstration, I want to expose:
+- HikariCP active, idle, pending, and maximum connections.
+- HTTP request rate, error rate, and latency percentiles.
+- Cache hits, misses, and rebuild attempts.
+- Database query counts and execution duration.
+- Number of concurrent rebuilds for a cache key.
+We can instrument the application using Micrometer and expose metrics to Prometheus and Grafana.
+
+That way, viewers see how an engineer would actually instrument and investigate this application.
+
+Chapter 5 — Three Primary Defenses Against Cache Stampede
+Scene 22 — Three Ways to Control the Stampede
+Layout: chapter
+Narration
+Now that we've identified the root cause, let's look at how to prevent it.
+
+There are three important strategies.
+
+First, single-flight request coalescing ensures that concurrent requests inside one application instance share the same cache-rebuild operation.
+
+Second, distributed locking coordinates cache rebuilding across multiple application instances.
+
+And third, stale-while-revalidate allows the application to continue serving an existing cached value while one request refreshes it in the background.
+
+These approaches solve related problems, but they have different trade-offs.
+
+Let's understand each one and, more importantly, where it can fail.
+
+
+Visual direction
+
+Show three separate paths from a group of incoming requests:
+- Multiple requests → one shared operation: SINGLE-FLIGHT.
+- Multiple application instances → coordinated rebuild: DISTRIBUTED LOCK.
+- Requests → existing cached value while refresh runs: STALE-WHILE-REVALIDATE.
+
+
+Scene 23 — Defense 1: Single-Flight Request Coalescing
+Layout: diagram
+Narration
+Let's start with single-flight.
+
+Imagine ten requests arrive at the same application instance and all request product 42.
+
+Instead of allowing all ten requests to query PostgreSQL, the application coordinates them using the cache key.
+
+The first request becomes the leader and starts loading the product from the database.
+
+The other nine requests wait for the same in-progress operation.
+
+When the database query completes, the leader populates Redis and publishes the result. All waiting requests receive the same result.
+
+We have reduced ten duplicate database queries to one.
+
+This is request coalescing, also known as single-flight.
+
+It is particularly useful because it prevents duplicate work without requiring a distributed coordination service.
+
+
+
+
+Visual direction
+
+Before and after:
+
+Without single-flight
+R1
+DB query
+
+R2
+DB query
+
+R3
+DB query
+
+R4
+DB query
+
+R5
+DB query
+
+
+
+With single-flight
+R1
+DB query
+
+R2
+Shared result
+
+R3
+Shared result
+
+R4
+Shared result
+
+R5
+Shared result
+
+Technical point to communicate: The in-flight operation must be registered atomically per cache key,
+and removed after completion, including exceptional completion.
+Waiting requests must receive the same result or a clearly defined failure.
+
+Scene 24 — The Limitation of Local Single-Flight
+Layout: comparison
+Narration:
+But there is an important limitation.
+
+Single-flight is commonly implemented inside the application process.
+
+If you have ten Kubernetes pods, each pod has its own memory and its own in-flight request registry.
+
+A request arriving at pod one can be coalesced with other requests at pod one. But pod two does not automatically know that pod one is already rebuilding the same cache key.
+
+If requests are distributed across all ten pods, you could still have up to ten simultaneous database rebuilds for the same key.
+
+Single-flight reduces duplicate work within an instance. It does not automatically guarantee one rebuild across the entire application fleet.
+
+For that, we need distributed coordination, or a strategy that avoids making every request wait for a fresh rebuild.
+
+Visual direction
+
+Show ten application pods. Within each pod, group multiple incoming requests into one database operation.
+
+Then show ten separate operations reaching PostgreSQL.
+
+Reveal:
+
+10 PODS → UP TO 10 REBUILDS
+This is an illustrative upper-bound pattern when every pod receives requests and independently rebuilds the key.
+
+Scene 25 — Defense 2: Distributed Locking
+Layout: sequence
+Narration
+To coordinate across application instances, we can use a distributed lock.
+
+For example, before rebuilding product 42, an application attempts to acquire a lock in Redis.
+
+The application uses an atomic operation that creates the lock only if it doesn't already exist, with a defined expiration time.
+
+Only the instance that successfully acquires the lock proceeds with the database query.
+
+Other instances that fail to acquire it should not immediately execute the same query. They can wait briefly and recheck the cache, serve stale data if available, or use a bounded fallback strategy.
+
+Once the rebuild completes, the lock holder populates the cache and releases the lock.
+
+Now multiple application instances can coordinate around one cache rebuild.
+
+
+
+
+Visual direction
+
+Show:
+- Pod A attempts lock acquisition → succeeds.
+- Pod B attempts → fails.
+- Pod C attempts → fails.
+- Pod A queries PostgreSQL.
+- Pod A populates Redis.
+- Pods B and C recheck Redis and receive the cached value.
+
+Show the illustrative Redis operation:
+
+SET lock:product:421 unique-token NX PX 10000
+
+Explain visually:
+- NX: create only if the key does not exist.
+- PX 10000: set a 10-second expiration.
+- unique-token: a unique value generated by the lock owner.
+
+The 10-second duration is illustrative, not a recommended universal lock timeout.
+
+Scene 26 — Distributed Locking: The Lock Can Fail Too
+Layout: sequence
+Narration
+However, distributed locking introduces its own failure scenarios.
+
+Imagine pod A acquires a lock with a ten-second expiration. It starts a database query, but the query takes twelve seconds.
+
+The lock expires before pod A finishes.
+
+Pod B now acquires the lock and starts another database query.
+
+When pod A finally completes, it might still attempt to release the lock.
+
+If it blindly deletes the lock, it could accidentally delete pod B's lock.
+
+This is why safe lock release matters.
+
+The lock holder must use a unique ownership token and release the lock only if the stored token still matches its own.
+
+And if the protected operation requires stronger correctness guarantees, we may also need fencing tokens to prevent an old lock holder from performing stale writes.
+
+
+Visual direction
+
+Animate a timeline:
+1. 00s — Pod A acquires lock with token A.
+2. 10s — Lock expires.
+3. 10.1s — Pod B acquires lock with token B.
+4. 12s — Pod A finishes.
+5. Pod A attempts release.
+6. Redis checks token A against token B.
+7. Release rejected.
+
+Show safe release concept:
+
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+    return redis.call("DEL", KEYS[1])
+end
+return 0
+
+Deep technical note for the video: Ownership-token comparison prevents an old owner from deleting a newer owner's lock. It does not, by itself, prevent an old owner from writing stale data to another system. Fencing tokens address that separate problem when the downstream resource can validate monotonically increasing tokens.
+
+
+Scene 27 — Defense 3: Stale-While-Revalidate
+Layout: diagram
+Narration:
+
+Now let's look at a strategy that can reduce both database pressure and customer-facing latency.
+
+It's called stale-while-revalidate.
+
+Instead of treating a cache entry as simply present or expired, we distinguish between two expiration boundaries.
+
+A soft expiration time determines when the cached value should be refreshed.
+
+A hard expiration time determines when the application must stop serving that value.
+
+Between these two boundaries, the application can return the existing cached data immediately while triggering a background refresh.
+
+Only one refresh operation should be started for that key, using single-flight or another coordination mechanism.
+
+This means customers can continue receiving a response while the application refreshes the data.
+
+The trade-off is that some responses may contain slightly outdated information.
+
+
+Visual direction
+
+Create a cache freshness timeline:
+Fresh
+Serve normally
+
+0–240 sec
+Cache value is fresh
+
+Stale but usable
+Serve + refresh
+
+240–300 sec
+Return existing value; refresh asynchronously
+
+Hard expired
+Must reload
+
+After 300 sec
+
+Do not serve the old value under this policy
+
+Show one request initiating a background refresh while other requests receive the stale cached value.
+Illustrative freshness windows. Actual values depend on business consistency requirements.
+
+Scene 28 — TTL Jitter: Prevent Synchronized Expiration
+Layout: comparison
+Narration:
+There is another useful technique: TTL jitter.
+
+Imagine an application caches ten thousand products, and every entry is assigned exactly the same five-minute expiration.
+
+If those entries are populated around the same time, many can expire together, creating a sudden wave of cache misses.
+
+TTL jitter adds a small random variation to each expiration time.
+
+Instead of every entry expiring after exactly five minutes, some might expire slightly earlier and others slightly later.
+
+This spreads expiration events over time and helps reduce synchronized cache expiration.
+
+But remember an important distinction: TTL jitter primarily helps with many keys expiring together. It does not, by itself, prevent thousands of requests from rebuilding one exceptionally popular key.
+
+Visual direction
+
+Show two timelines:
+- Without jitter: thousands of keys expire together at five minutes.
+- With jitter: expiration events are distributed across a time window.
+Example:
+
+Duration baseTtl = Duration.ofMinutes(5);
+long jitterSeconds = ThreadLocalRandom.current()
+    .nextLong(0, 61);
+
+Duration actualTtl = baseTtl.plusSeconds(jitterSeconds);
+
+Illustrative Java example: this adds up to 60 seconds to the base TTL. Other applications may vary TTL in both directions.
+
+Scene 29 — Which Strategy Should You Choose?
+Layout: matrix
+Narration:
+So which approach should you choose?
+
+If your application runs as a single instance, or duplicate work within each process is the main concern, single-flight is often a good starting point.
+
+If multiple application instances must coordinate around a single rebuild, distributed locking can help.
+
+If slightly stale data is acceptable and low response latency is important, stale-while-revalidate can be particularly effective.
+
+TTL jitter is useful when many different cache entries are expiring around the same time.
+
+These strategies are not mutually exclusive.
+
+A production system might combine local single-flight, distributed coordination, stale-while-revalidate, and TTL jitter.
+
+The important part is choosing based on your workload, consistency requirements, and failure behavior rather than blindly adding every caching technique.
+
+Visual direction
+Strategy	                    Best suited for	                        Main limitation
+Single-flight	                Duplicate work inside one process	    Doesn't coordinate other pods
+Distributed lock	            Cross-instance coordination	            Lock expiry and failure handling
+Stale-while-revalidate	        Low latency with tolerable stale data	Requires freshness policy
+TTL jitter	                    Many keys expiring together	            Doesn't solve one hot key
+
+Scene 30 — Combine Defenses, Not Just Mechanisms
+Layout: diagram
+Narration
+For a production backend, I would rarely rely on just one defense.
+
+Consider combining TTL jitter to spread expiration times, single-flight to eliminate duplicate work within each application instance, and distributed coordination when cross-instance rebuilds must be limited.
+
+Where business rules allow it, stale-while-revalidate can keep responses fast while data is refreshed.
+
+And regardless of the caching strategy, protect PostgreSQL with bounded database concurrency, sensible timeouts, and controlled retry behavior.
+
+This is important because even a well-designed cache can fail, and the database must not be exposed to unlimited fallback traffic.
+
+In the next chapter, we'll put these ideas into a Spring Boot implementation and examine what happens when the protection mechanisms themselves fail.
+
+
+
+
+Visual direction
+
+Build the final architecture:
+
+Incoming requests ->
+
+Spring Boot application (Local single-flight · Bounded concurrency) ->
+
+Redis (Cache · TTL jitter · Distributed coordination)  ->
+
+PostgreSQL (Protected by connection and concurrency limits)
+
+Stale-while-revalidate can serve eligible cached values while a controlled refresh runs.
+
+
+I want to highlight four engineering details that we must preserve when we build the actual demonstration:
+
+1. Single-flight: Ensure the in-flight operation is safely shared and cleaned up even if the database call fails.
+2. Distributed locks: Use unique ownership tokens, safe release, bounded waiting, and consider fencing where stale owners could cause incorrect writes.
+3. Stale-while-revalidate: Define separate freshness and hard-expiration policies. Don't serve stale data indefinitely.
+4. TTL jitter: Explain that it helps spread expiration across multiple keys, not coordinate concurrent rebuilds for one hot key.
+
+A particularly important design decision
+For our eventual Spring Boot lab, I suggest this combination:
+- Local single-flight as the first layer.
+- Redis-based distributed coordination as an optional second layer.
+- Stale-while-revalidate for data where stale responses are acceptable.
+- Bounded database concurrency as a final protection mechanism
+
+We should test each layer independently before combining them. Otherwise,
+we won't know which mechanism actually reduced the database load.
+
+Chapter 6 — Production implementation and testing
+
+1. Scene 31 — Production-grade cache rebuild: Show how the application coordinates cache loading, bounds concurrency, handles timeouts, and protects the database.
+2. Scene 32 — Failure handling: Explore lock expiration, ownership tokens, stale writes, Redis outages, loader failures, and recovery behavior.
+3. Scene 33 — Proving the fix: Build a reproducible load test and compare baseline behavior against the mitigations using measurable evidence.
+
+The standard remains: realistic engineering, precise technical explanations,
+meaningful code, edge cases, and visuals that teach the underlying mechanics.
+
+Scene 31 — Building a production-grade cache rebuild
+Narration:
+We've identified the cache stampede, diagnosed the database pressure, and examined the available protection strategies.
+
+Now let's design the actual production implementation.
+
+Imagine our product service runs on ten Spring Boot instances behind a load balancer.
+
+A popular product has expired in Redis.
+
+Five thousand requests arrive within a short interval. Those requests are distributed across all ten application instances.
+
+A local synchronized method is not enough. It coordinates threads inside one JVM, but it knows nothing about the other nine instances.
+
+We need two levels of coordination.
+
+The first level is local single-flight.
+
+Within each Spring Boot instance, concurrent requests for the same cache key share one in-flight loading operation.
+
+The second level is distributed coordination.
+
+Across the entire application fleet, only one instance should be permitted to rebuild that cache entry at a time.
+
+But coordination alone is not sufficient.
+
+Imagine the elected instance starts a database query and becomes blocked. Its Redis lock expires. Another instance acquires the lock and starts rebuilding the same entry.
+
+Now we have two active loaders again.
+
+And if the original loader eventually finishes, it might overwrite the newer cache value.
+
+So our implementation must also consider lock ownership, execution deadlines, database concurrency limits, and stale-write protection.
+
+There are five important components.
+
+First, a cache lookup that distinguishes a valid value, a permitted stale value, and a complete cache miss.
+
+Second, local single-flight to eliminate duplicate work inside each JVM.
+
+Third, distributed coordination to reduce duplicate rebuilding across instances.
+
+Fourth, a bounded execution mechanism with timeouts and database bulkheads, so cache rebuilding cannot consume unlimited application resources.
+
+And finally, a protected cache write, so an older loader cannot overwrite a newer result.
+
+Notice something important: the distributed lock is not our database protection mechanism.
+
+It is a coordination mechanism.
+
+The database bulkhead and bounded execution are separate protections. They limit how much work the application can send to PostgreSQL, even when coordination fails.
+
+That's the difference between an implementation that works in a demonstration and one designed to survive production failures.
+
+Visual direction — demonstrate the actual engineering
+Do not use a generic server illustration. Build an animated architecture diagram with ten
+application instances represented by three visible groups: Instance 1, Instances 2–9, and Instance 10.
+
+Animation sequence
+Cache rebuild coordination
+1. All instances receive requests
+
+   Five thousand requests target the same expired product key.
+2. Local single-flight
+
+   Requests within each JVM join that instance's existing in-flight operation.
+3. Distributed coordination
+
+   Instances compete for ownership of the rebuild operation.
+4. One permitted loader
+
+   The owner loads the record from PostgreSQL. Other instances wait briefly, serve permitted stale data, or fail fast according to policy.
+5. Protected cache write
+
+   The result is written only if its ownership or version checks are still valid.
+
+
+3. Technical implementation — show the design, not fake production code
+Use this simplified Java structure as the on-screen code visual:
+
+public Product getProduct(String productId) {
+    String key = "product:" + productId;
+
+    Product cached = cache.get(key);
+
+    if (cached != null && cached.isFresh()) {
+        return cached;
+    }
+
+    return singleFlight.execute(
+        key,
+        () -> rebuildWithCoordination(key, productId)
+    );
+}
+
+The rebuild operation has separate responsibilities:
+
+private Product rebuildWithCoordination(
+        String key,
+        String productId) {
+
+    LockLease lease = lockService.tryAcquire(key);
+
+    if (!lease.acquired()) {
+        return waitOrServeStale(key);
+    }
+
+    try {
+        return databaseBulkhead.execute(() -> {
+            Product product = repository.findById(productId)
+                .orElseThrow(ProductNotFoundException::new);
+
+            cache.writeIfCurrentOwner(
+                key,
+                product,
+                lease.token()
+            );
+
+            return product;
+        });
+    } finally {
+        lockService.releaseIfOwner(
+            key,
+            lease.token()
+        );
+    }
+}
+
+Teaching pseudocode: interfaces and methods are illustrative. The runnable implementation will be
+developed and tested in our local lab. A real implementation must also define lease renewal, cancellation,
+bounded waiting, version validation, and what happens when Redis becomes unavailable.
+
+
+Closing line
+A production-grade cache rebuild is not one Redis lock.
+It's a coordinated system of concurrency limits, bounded execution, failure policies, and data-correctness guarantees.
+
+
+Scene 32 — When cache protection itself fails
+Objective: Understand why a distributed lock is not a complete guarantee of correctness, and how to handle failures involving Redis, PostgreSQL, lock expiration, and stale cache writes.
+Narration:
+Our implementation now coordinates cache rebuilding across multiple application instances.
+
+But let's introduce a failure.
+
+Instance A acquires a Redis lock with a lease of five seconds and starts rebuilding a product from PostgreSQL.
+
+Unfortunately, the database query takes eight seconds.
+
+After five seconds, the Redis lock expires.
+
+Instance B is waiting for the same product. It now acquires the lock and starts another database query.
+
+We have two loaders working simultaneously, even though we implemented distributed locking.
+
+This is our first important failure case: lock expiration while the original operation is still running.
+
+One possible improvement is lease renewal.
+
+The lock owner periodically extends its lease while the rebuild is active.
+
+But renewal must verify that the instance still owns the lock. Otherwise, an old owner could accidentally extend a lock that now belongs to another instance.
+
+Now consider a second failure.
+
+Instance A finishes its database query and tries to release the lock.
+
+But its lease has already expired, and Instance B has acquired a new lock.
+
+If Instance A blindly deletes the lock key, it deletes Instance B's lock.
+
+This is why distributed locks need unique ownership tokens.
+
+When acquiring a lock, generate a unique token and store it with the lock.
+
+When releasing it, use an atomic compare-and-delete operation. Delete the key only if its stored token matches the releasing instance's token.
+
+But even that does not solve everything.
+
+Imagine Instance A's database query finally completes after Instance B has already loaded newer data and populated Redis.
+
+Instance A can still overwrite the newer cache entry with its older result.
+
+We need a separate stale-write protection mechanism.
+
+Depending on our consistency requirements, this can involve version checks, conditional writes, or fencing tokens enforced by the system accepting the write.
+
+Now let's consider Redis itself becoming unavailable.
+
+Should every application instance immediately bypass the cache and query PostgreSQL?
+
+Absolutely not.
+
+If Redis is unavailable and traffic is high, unrestricted fallback can overwhelm the database.
+
+We need an explicit fallback policy: serve permitted stale data if available, limit database concurrency, apply bounded timeouts, and fail fast when capacity is exhausted.
+
+Finally, consider a database timeout.
+
+Do not allow every waiting request to start its own retry.
+
+Use bounded retries with exponential backoff and jitter, and ensure that retries have a clear limit.
+
+The key lesson is that protecting the cache is not enough.
+
+We must protect the database, preserve lock ownership, prevent obsolete writes, and define what happens when dependencies fail.
+
+A production solution is only as strong as its failure-handling strategy.
+
+Visual direction
+Use a distributed timeline showing three components: Instance A, Instance B, and Redis.
+
+Animation sequence — lock expiration race
+The five-second lock failure
+1. 0 seconds — Instance A acquires lock
+   Owner A
+   Redis stores token A with a five-second lease.
+2. 1–5 seconds — Database query continues
+
+   Instance A is still waiting for PostgreSQL.
+3. 5 seconds — Lock expires
+   Ownership lost
+   Redis removes the expired lock.
+4. 6 seconds — Instance B acquires lock
+   Owner B
+   Redis now stores token B. Instance B starts rebuilding.
+5. 8 seconds — Instance A finishes
+   Stale owner
+   Instance A must not delete B's lock or overwrite B's newer result.
+
+
+Technical visual — ownership-safe lock release
+Show the difference between an unsafe release and a safe release.
+Unsafe
+Blind deletion
+Code:
+DEL lock:product:421
+
+
+
+Important local test for understanding:
+
+Screenshots are in redis-stampede/screenshot folder
+
+
+Panel	                                What the screenshot shows
+Product API Request Rate	            New burst reaching approximately 3.6 requests/sec
+Cache Loader Invocation Rate	        New spike reaching approximately 0.41 executions/sec
+Cache Loader Execution	                Counter/query displays 23.4
+Product API p95 Latency	                Earlier spike around 6,000–7,000 ms; latest point around 1,900 ms
+
+
+
+Baseline incident — captured
+Baseline evidence complete
+
+Signal	                                    Observed result
+Product API traffic	                        Burst up to ~3.6 requests/sec
+Cache loader invocation rate	            Spike around ~0.41/sec
+Cache loader executions	                    Counter displayed 23.4 in the Grafana panel
+Product API p95 latency	                    Spikes around 6–7 seconds
+Hikari active connections	                5 / 5
+Hikari pool utilization	                    100%
+Hikari pending connections	                Connection waiters observed
+Hikari acquisition timeouts	                30 in the earlier test
+Recovery	                                5 idle connections, 0 active, 0 pending
+
+The loader execution panel's 23.4 is a rate/query result, not a literal count of 23.4 executions. We'll explain that correctly in the video.
+Where this belongs in our video
+Chapter	                                    Scenes	                    Material
+Chapter 4 — Production diagnosis	        17–21	                    Grafana dashboard, Hikari saturation, timeout logs
+Chapter 6 — Implementation and testing	    31–33	                    Improved implementation and before/after load-test comparison
+Chapter 7 — Final checklist	                34–35	                    Production lessons and closing
+
+One important detail for technical credibility: we'll disclose that our lab uses a 500 ms
+artificial loader delay and a five-connection Hikari pool.
+That makes the experiment reproducible, rather than presenting it as a production benchmark.
+

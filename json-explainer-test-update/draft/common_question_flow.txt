@@ -1,0 +1,28 @@
+What our videos should answer in general:
+
+1. What actually goes wrong in production?
+2. Why does it happen internally?
+3. Why do common solutions fail under certain conditions?
+4. What would an experienced engineer implement instead?
+5. How would we prove that the solution works?
+
+Flow should include following::
+
+Real production problem
+
+What breaks? What does the customer experience? What does the monitoring system show?Layer 2
+Internal technical mechanics
+
+Explain what happens inside Redis, JVM, Kafka, PostgreSQL, thread pools, connection pools, network calls, and so on.Layer 3
+Root cause investigation
+
+Logs, metrics, traces, dashboards, SQL queries, thread dumps, heap analysis, and diagnostic commands.Layer 4
+Edge cases and failure scenarios
+
+What happens when the proposed solution itself fails? What happens under concurrency, network partitions, partial failures, restarts, retries, and unexpected load?Layer 5
+Production-grade solutions
+
+Multiple approaches, implementation details, trade-offs, limitations, and when not to use a solution.Layer 6
+Verification and prevention
+
+Load testing, chaos testing, failure injection, monitoring, alerting, recovery, and operational checklists.
