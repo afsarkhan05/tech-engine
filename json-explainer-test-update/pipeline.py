@@ -241,6 +241,8 @@ def main():
         warns = []
         if scene.get("points"):
             scene["points"] = align.to_items(scene["points"])
+        if scene.get("terminal"):
+            scene["terminal"] = align.to_items(scene["terminal"])
         for col in scene.get("columns") or []:
             col["items"] = align.to_items(col.get("items", []))
         img = scene.get("image")
@@ -249,7 +251,8 @@ def main():
             if scene["imageWidth"] < 1280:
                 print(f"        [Warn] '{scene['id']}': {img} is only {scene['imageWidth']}px wide and will look soft; use 1920px or more")
         lists = [("callouts", 0.05, 0.95), ("matrixRows", 0.1, 0.9), ("stats", 0.0, 0.85), ("bars", 0.0, 0.9), ("series", 0.05, 0.9),
-                 ("messages", 0.08, 0.95), ("points", 0.0, 0.92), ("events", 0.05, 0.95)]
+                 ("messages", 0.08, 0.95), ("points", 0.0, 0.92), ("events", 0.05, 0.95),
+                 ("terminal", 0.05, 0.95)]
         for key, lo, hi in lists:
             if scene.get(key):
                 warns += align.assign_times(scene[key], tokens, lo, hi, label=f"{key} ")

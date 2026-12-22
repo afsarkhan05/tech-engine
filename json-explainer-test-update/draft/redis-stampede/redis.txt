@@ -1177,3 +1177,54 @@ One important detail for technical credibility: we'll disclose that our lab uses
 artificial loader delay and a five-connection Hikari pool.
 That makes the experiment reproducible, rather than presenting it as a production benchmark.
 
+The resulting observations:
+- 100 API requests were counted.
+- 20 cache-loader invocations were counted.
+- Hikari reached five active connections out of five.
+- Pool utilization reached 100%.
+- Requests accumulated waiting for connections.
+- We observed 30 connection acquisition timeouts in the earlier test.
+- API p95 latency rose to approximately 6–7 seconds.
+- After traffic stopped, the pool recovered.
+This is a convincing demonstration of cache-loading pressure contributing to database connection exhaustion.
+
+The most important technical lessons
+Lesson 1: Cache expiration can create a thundering herd
+Consider our cache-aside implementation:
+
+Therefore, the artificial delay occurs inside the transaction and holds a database connection.
+
+This means we deliberately demonstrated how a slow cache loader can occupy scarce database connections.
+
+In a real system, the delay could come from:
+- Slow SQL queries.
+- Database lock contention.
+- Network latency.
+- Connection acquisition delays.
+- Expensive entity mapping or downstream calls inside a transaction.
+The exact resource impact depends on where the delay occurs.
+
+
+This is why a seemingly harmless cache expiration can become a production incident.
+
+
+What solutions did this experiment motivate?
+
+These are the production techniques worth understanding:
+
+Technique	                                Main purpose	                                Limitation
+TTL jitter	                    Prevent many different keys expiring together	            Doesn't coordinate requests for one hot key
+Single-flight	                One loader per key, other requests share its result	        Coordination scope matters across instances
+Distributed Redis lock	        Coordinate rebuilds across service instances	            Lock expiry and ownership need careful handling
+Stale-while-revalidate	        Serve old data while refreshing	                            Requires acceptable staleness
+Request timeout and bulkhead	Limit resource consumption	                                Doesn't eliminate duplicate loading
+
+
+What I want you to remember as a senior backend engineer
+These are the five interview-level takeaways:
+
+1. Caching is not just about reducing database reads. Cache expiration and rebuild behavior must also be designed.
+2. Cache-aside does not inherently prevent concurrent duplicate loads.
+3. Database connections are a finite resource. Slow transactions can exhaust a connection pool even when the database itself isn't CPU-saturated.
+4. Increasing thread pools is not automatically a solution. It can increase contention and waiting.
+5. Measure the complete request path. Cache behavior, application latency, database connection utilization, and failures must be correlated.

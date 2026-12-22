@@ -20,6 +20,11 @@ import { ComparisonLayout } from "./layouts/Comparison";
 import { TimelineLayout } from "./layouts/Timeline";
 import { OutroLayout } from "./layouts/Outro";
 import { ScreenshotLayout } from "./layouts/Screenshot";
+import { CodeLayout } from "./layouts/Code";
+import { DiffLayout } from "./layouts/Diff";
+import { TerminalLayout } from "./layouts/Terminal";
+import { CalloutLayout } from "./layouts/Callout";
+import { StateLayout } from "./layouts/State";
 import { arrowHead, pointAt, routeEdges, toPath } from "./diagram";
 import {
   DiagramEdge,
@@ -797,6 +802,11 @@ export const UniversalExplainer: React.FC<VideoProject> = (data) => {
         {currentScene.layout === "comparison" && <ComparisonLayout scene={currentScene} t={sceneTime} data={data} />}
         {currentScene.layout === "timeline" && <TimelineLayout scene={currentScene} t={sceneTime} data={data} />}
         {currentScene.layout === "screenshot" && <ScreenshotLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "code" && <CodeLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "diff" && <DiffLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "terminal" && <TerminalLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "callout" && <CalloutLayout scene={currentScene} t={sceneTime} data={data} />}
+        {currentScene.layout === "state" && <StateLayout scene={currentScene} t={sceneTime} data={data} />}
         {currentScene.layout === "outro" && <OutroLayout scene={currentScene} t={sceneTime} data={data} />}
 
         {currentScene.layout === "matrix" && (

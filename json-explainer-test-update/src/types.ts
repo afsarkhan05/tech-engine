@@ -57,6 +57,10 @@ export type SceneStep = {
   code?: string[];
   highlightLines?: number[];
   highlightColor?: ThemeColor;
+  highlightLinesAfter?: number[];  // diff: lines to highlight in the After code
+  showAfter?: boolean;             // diff: reveal the After panel at this step
+  note?: string;                   // code / diff / state: caption for this step (empty string clears it)
+  ops?: StateOp[];                 // state: changes applied at this step
   logs?: string[];
   nodeUpdates?: Record<
     string,
@@ -102,7 +106,8 @@ export type Scene = {
   chapterId: string;
   layout:
     | "chapter" | "split" | "diagram" | "matrix"
-    | "screenshot" | "title" | "stats" | "sequence" | "chart" | "bullets" | "comparison" | "timeline" | "outro";
+    | "screenshot" | "title" | "stats" | "sequence" | "chart" | "bullets" | "comparison" | "timeline" | "outro"
+    | "code" | "diff" | "terminal" | "callout" | "state";
   narration: string;
   audio?: string;   // your own recording for this scene; default voice/<topic>/<id>.mp3 if present
   startSec?: number;
@@ -148,7 +153,46 @@ export type Scene = {
   columns?: Column[];
   lanes?: Lane[];
   events?: TimelineEvent[];
+  // code: initialCode + steps (highlightLines / note).  diff: initialCode = before, afterCode = after
+  afterCode?: string[];
+  beforeTitle?: string;   // default "Before"
+  afterTitle?: string;    // default "After"
+  // terminal: typed commands and their output, revealed one by one
+  terminal?: TermLine[];
+  prompt?: string;        // default "$"
+  // callout: one big statement, or a myth-vs-fact pair (points[0] = myth, points[1] = fact)
+  variant?: "statement" | "mythfact";
+  statement?: string;     // wrap words in *asterisks* to colour them
+  // state: cells and pointers that change step by step (Kafka partitions, pools, queues, rings ...)
+  tracks?: StateTrack[];
+  pointers?: StatePointer[];
 };
+
+export type TermLine = {
+  text: string;           // "$ kafka-topics ..." is typed as a command; anything else appears as output
+  kind?: "cmd" | "out" | "err" | "warn" | "ok" | "dim";
+  mark?: boolean;         // draw attention to this line
+  trigger?: string;
+  atSec?: number;
+};
+
+export type StateCell = { text: string; sub?: string; status?: ThemeColor };
+export type StateTrack = {
+  id: string;
+  label?: string;
+  shape?: "row" | "ring";         // default row
+  indices?: boolean;              // numbers under the cells (default true for rows)
+  cells: (string | StateCell)[];  // initial cells
+};
+export type StatePointer = { id: string; label: string; track: string; index: number; status?: ThemeColor };
+export type StateOp =
+  | { op: "set"; track: string; index: number; text?: string; sub?: string; status?: ThemeColor }
+  | { op: "push"; track: string; text: string; sub?: string; status?: ThemeColor }
+  | { op: "pop"; track: string }
+  | { op: "shift"; track: string }
+  | { op: "move"; pointer: string; index: number; track?: string }
+  | { op: "pointer"; id: string; label: string; track: string; index: number; status?: ThemeColor }
+  | { op: "unpointer"; id: string };
 
 export type CaptionWord = { text: string; start: number; end: number };
 export type CaptionSegment = { startSec: number; endSec: number; words: CaptionWord[] };

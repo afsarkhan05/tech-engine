@@ -8,11 +8,14 @@ import re
 
 from pipeline_lib.align import find_phrase, norm
 
-LAYOUTS = {"chapter", "split", "diagram", "matrix", "title", "stats", "sequence", "chart", "bullets", "comparison", "timeline", "outro", "screenshot"}
+LAYOUTS = {"chapter", "split", "diagram", "matrix", "title", "stats", "sequence", "chart", "bullets", "comparison", "timeline", "outro", "screenshot",
+           "code", "diff", "terminal", "callout", "state"}
 COLORS = {"default", "green", "yellow", "red", "blue"}
 ICONS = {"globe", "server", "db", "queue", "cloud", "lock", "code", "shield"}
 ROW_STATES = {"pending", "committed", "rolledback", "info"}
 TONES = {"allows", "prevents", "neutral", "warn"}
+TERM_KINDS = {"cmd", "out", "err", "warn", "ok", "dim"}
+STATE_OPS = {"set", "push", "pop", "shift", "move", "pointer", "unpointer"}
 WORDS_PER_SECOND = 2.6
 
 
@@ -37,6 +40,105 @@ def _check_triggers(tag, items, narration, W):
             if pos < last:
                 W(f"{tag} item {i}: trigger '{trig}' comes before the previous item's trigger")
             last = max(last, pos)
+
+
+def _check_notes(tag, sc, W):
+    for st in sc.get("steps") or []:
+        if len(st.get("note") or "") > 90:
+            W(f"{tag}: note '{st['note'][:30]}...' is longer than 90 chars")
+
+
+def _validate_state(sc, tag, E, W, status_ok):
+    """Replay every step's ops on lengths only, so a bad track id / index fails here and not in the render."""
+    tracks = sc.get("tracks") or []
+    if not tracks:
+        E(f"{tag}: state layout needs tracks")
+        return
+    sizes, shapes = {}, {}
+    for tr in tracks:
+        tid = tr.get("id")
+        if not tid or tid in sizes:
+            E(f"{tag}: every track needs a unique id")
+            continue
+        if tr.get("shape", "row") not in ("row", "ring"):
+            E(f"{tag}: track '{tid}' shape must be 'row' or 'ring'")
+        cells = tr.get("cells")
+        if not isinstance(cells, list):
+            E(f"{tag}: track '{tid}' needs cells (a list; use \"\" for an empty slot)")
+            cells = []
+        for c in cells:
+            if not isinstance(c, str) and not (isinstance(c, dict) and isinstance(c.get("text"), str)):
+                E(f"{tag}: track '{tid}' cells must be text or {{text, sub, status}}")
+            elif isinstance(c, dict) and not status_ok(c.get("status")):
+                E(f"{tag}: track '{tid}' cell unknown status '{c.get('status')}'")
+        sizes[tid], shapes[tid] = len(cells), tr.get("shape", "row")
+    pointers = {}
+
+    def add_pointer(p, where):
+        if p.get("track") not in sizes:
+            E(f"{where}: pointer '{p.get('id')}' references unknown track '{p.get('track')}'")
+        elif not isinstance(p.get("index"), int) or not 0 <= p["index"] <= max(sizes[p["track"]], 0) + 12:
+            E(f"{where}: pointer '{p.get('id')}' index {p.get('index')} is not a valid position")
+        if not p.get("label"):
+            E(f"{where}: pointer '{p.get('id')}' needs a label")
+        if not status_ok(p.get("status")):
+            E(f"{where}: pointer '{p.get('id')}' unknown status '{p.get('status')}'")
+        pointers[p.get("id")] = p
+
+    for p in sc.get("pointers") or []:
+        add_pointer(p, tag)
+    peak = dict(sizes)
+    for ti, st in enumerate(sc.get("steps") or [], start=1):
+        stag = f"{tag} step {ti}"
+        for oi, op in enumerate(st.get("ops") or [], start=1):
+            otag, name = f"{stag} op {oi}", op.get("op")
+            if name not in STATE_OPS:
+                E(f"{otag}: unknown op '{name}' (valid: {', '.join(sorted(STATE_OPS))})")
+                continue
+            if name in ("set", "push", "pop", "shift") and op.get("track") not in sizes:
+                E(f"{otag}: unknown track '{op.get('track')}'")
+                continue
+            if not status_ok(op.get("status")):
+                E(f"{otag}: unknown status '{op.get('status')}'")
+            if name == "set":
+                if not isinstance(op.get("index"), int) or not 0 <= op["index"] < sizes[op["track"]]:
+                    E(f"{otag}: set index {op.get('index')} is outside track '{op['track']}' (0..{sizes[op['track']] - 1})")
+            elif name == "push":
+                if not isinstance(op.get("text"), str):
+                    E(f"{otag}: push needs text")
+                sizes[op["track"]] += 1
+                peak[op["track"]] = max(peak[op["track"]], sizes[op["track"]])
+            elif name in ("pop", "shift"):
+                if sizes[op["track"]] == 0:
+                    E(f"{otag}: {name} on an empty track '{op['track']}'")
+                else:
+                    sizes[op["track"]] -= 1
+            elif name == "move":
+                p = pointers.get(op.get("pointer"))
+                tid = op.get("track") or (p or {}).get("track")
+                if p is None:
+                    E(f"{otag}: move references unknown pointer '{op.get('pointer')}'")
+                elif tid not in sizes:
+                    E(f"{otag}: unknown track '{tid}'")
+                elif not isinstance(op.get("index"), int) or not 0 <= op["index"] <= sizes[tid]:
+                    E(f"{otag}: move index {op.get('index')} is outside track '{tid}' (0..{sizes[tid]})")
+                else:
+                    p["track"], p["index"] = tid, op["index"]
+            elif name == "pointer":
+                add_pointer({k: op.get(k) for k in ("id", "label", "track", "index", "status")}, otag)
+            elif name == "unpointer":
+                if op.get("id") not in pointers:
+                    E(f"{otag}: unpointer references unknown pointer '{op.get('id')}'")
+                else:
+                    pointers.pop(op["id"])
+    for tid, n in peak.items():
+        if shapes.get(tid) == "ring" and n > 12:
+            W(f"{tag}: ring '{tid}' has {n} slots; more than 12 gets crowded")
+        if shapes.get(tid) == "row" and n > 14:
+            W(f"{tag}: row '{tid}' has {n} cells; more than 14 gets small")
+    if any(s == "ring" for s in shapes.values()) and len(tracks) > 1:
+        W(f"{tag}: a ring together with other tracks does not fit well; use a ring on its own")
+    _check_notes(tag, sc, W)
 
 
 def _validate_extra_layouts(sc, layout, tag, E, W, root=None):
@@ -146,6 +248,60 @@ def _validate_extra_layouts(sc, layout, tag, E, W, root=None):
                 W(f"{tag}: callout {i} label is longer than 32 chars")
         check_status(calls, "callout")
         _check_triggers(tag, calls, narration, W)
+    elif layout == "code":
+        code = sc.get("initialCode") or []
+        if not code:
+            E(f"{tag}: code layout needs initialCode (list of lines)")
+        notes = any(st.get("note") for st in sc.get("steps") or [])
+        if len(code) > 14:
+            W(f"{tag}: {len(code)} code lines; more than 14 gets small")
+        limit = 62 if notes else 85
+        if any(len(l) > limit for l in code):
+            W(f"{tag}: a code line is longer than {limit} chars" + (" (notes take space beside the code)" if notes else ""))
+        _check_notes(tag, sc, W)
+    elif layout == "diff":
+        before, after = sc.get("initialCode") or [], sc.get("afterCode") or []
+        if not before or not after:
+            E(f"{tag}: diff layout needs initialCode (the before code) and afterCode (the fixed code)")
+        if max(len(before), len(after), 0) > 12:
+            W(f"{tag}: more than 12 code lines in a diff gets small")
+        if any(len(l) > 50 for l in before + after):
+            W(f"{tag}: a diff code line is longer than 50 chars (two panels share the width)")
+        for ti, st in enumerate(sc.get("steps") or [], start=1):
+            for ln in st.get("highlightLinesAfter", []) or []:
+                if not isinstance(ln, int) or not 1 <= ln <= len(after):
+                    E(f"{tag} step {ti}: highlightLinesAfter {ln} is outside afterCode (1..{len(after)})")
+        _check_notes(tag, sc, W)
+    elif layout == "terminal":
+        lines = _items(sc.get("terminal"))
+        if not lines:
+            E(f"{tag}: terminal layout needs terminal (list of lines; start a command with '$ ')")
+        if len(lines) > 24:
+            W(f"{tag}: {len(lines)} terminal lines; only the last 15 are visible at a time")
+        for ln in lines:
+            if not isinstance(ln.get("text"), str):
+                E(f"{tag}: every terminal line needs text")
+            elif len(ln["text"]) > 72:
+                W(f"{tag}: terminal line '{ln['text'][:30]}...' is longer than 72 chars")
+            if ln.get("kind") is not None and ln["kind"] not in TERM_KINDS:
+                E(f"{tag}: terminal kind '{ln['kind']}' (valid: {', '.join(sorted(TERM_KINDS))})")
+        _check_triggers(tag, lines, narration, W)
+    elif layout == "callout":
+        variant = sc.get("variant", "statement")
+        if variant not in ("statement", "mythfact"):
+            E(f"{tag}: callout variant must be 'statement' or 'mythfact'")
+        elif variant == "statement":
+            if not sc.get("statement"):
+                E(f"{tag}: callout needs statement")
+            elif len(sc["statement"].replace("*", "")) > 110:
+                W(f"{tag}: statement is longer than 110 chars; it will be small")
+        else:
+            pts = _items(sc.get("points"))
+            if len(pts) != 2:
+                E(f"{tag}: mythfact callout needs exactly 2 points: [the myth, the fact]")
+            _check_triggers(tag, pts, narration, W)
+    elif layout == "state":
+        _validate_state(sc, tag, E, W, status_ok)
     elif layout == "timeline":
         lanes, events = sc.get("lanes") or [], sc.get("events") or []
         lane_ids = {l.get("id") for l in lanes}

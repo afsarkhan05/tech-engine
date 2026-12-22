@@ -6,7 +6,8 @@
   "scripts": {
     "studio": "remotion studio src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test:py": "python3 -m pytest tests -q"
+    "test:py": "python3 -m pytest tests -q",
+    "test:ts": "NODE_NO_WARNINGS=1 node --experimental-strip-types tests/state_model.test.mjs"
   },
   "keywords": [],
   "author": "",

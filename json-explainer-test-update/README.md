@@ -39,6 +39,11 @@ Scene layouts (`layout`):
 | `comparison` | trade-offs, 2-3 columns | `columns[{heading,status,items}]` |
 | `screenshot` | a real screenshot with highlights and zoom | `image`, `frame`, `url`, `callouts` |
 | `timeline` | threads, locks, request waterfalls | `lanes`, `events[{lane,label,start,width,status}]` |
+| `code` | walk through a code snippet, lines lighting up on cue | `initialCode`, `filename`, `steps[{trigger,highlightLines,highlightColor,note,code}]` |
+| `diff` | broken code vs the fix side by side | `initialCode` (before), `afterCode`, `beforeTitle`, `afterTitle`, `steps[{trigger,highlightLines,highlightLinesAfter,showAfter,note}]` |
+| `terminal` | typed commands and their output | `title`, `prompt`, `terminal[{text,kind,mark,trigger}]` |
+| `callout` | one big statement, or a myth-vs-fact pair | `statement` (+ `title`, `subtitle`) or `variant: "mythfact"` + `points[myth, fact]` |
+| `state` | cells and pointers that change step by step (offsets, pools, queues, rings) | `tracks`, `pointers`, `steps[{trigger,ops,note}]` |
 | `bullets` | checklist / takeaways | `points` |
 | `matrix` | comparison grid | `matrixColumns`, `matrixRows` |
 | `outro` | added automatically | |
@@ -53,6 +58,20 @@ For `split`/`diagram`, a scene has `nodes` (grid `col`/`row`), `edges`, `groups`
 wipes along the edge, `pulse` sends a dot along it), `groupUpdates`, `highlightLines`, `code` and `logs`.
 Matrix rows reveal one by one; give a row a `trigger` phrase, or they are spread across the narration.
 
+## Code, diff, terminal, callout and state layouts
+
+`topics/layouts-demo.json` uses every one of these; copy a scene from it. All of them sync to the narration with `trigger` phrases like the other layouts, and `python3 pipeline.py topics/x.json --validate-only` checks them (including every `state` op) before you render.
+
+**code**: `initialCode` is a list of lines. Each step lights some `highlightLines` (1-based, colour via `highlightColor`), may swap the code (`code`) and may show a `note` ("what to notice") beside the code; `note: ""` clears it. Keep to 14 lines and about 60 characters when using notes.
+
+**diff**: `initialCode` is the broken version, `afterCode` the fix. The After panel appears at the first step with `showAfter: true` or `highlightLinesAfter`; until then only Before is shown. `highlightLines` lights Before (red by default), `highlightLinesAfter` lights After (green). Keep lines under 50 characters: two panels share the width.
+
+**terminal**: `terminal` is a list of lines. `"$ command"` is typed out; other lines appear as output. Colour is guessed (`ERROR`/`Exception` red, `WARN` yellow) or set with `kind` (`cmd`, `out`, `err`, `warn`, `ok`, `dim`). `mark: true` highlights a line. Give commands and key output lines a `trigger`; the rest spread evenly. The last 15 lines stay visible and older ones scroll off.
+
+**callout**: `statement` with `*asterisks*` around the words to colour, `title` as the small label above it and `subtitle` below. Use the global `footer` / `footerTrigger` for a takeaway bar. For myth vs fact set `"variant": "mythfact"` and exactly two `points`: the myth, then the fact; the myth is struck through when the fact arrives.
+
+**state**: `tracks` are rows of cells (`shape: "row"`, with index numbers underneath) or a ring (`shape: "ring"`; `""` is an empty slot). `pointers` are labelled arrows on a cell (`index` may equal the track length to point just past the end). Each step applies `ops`: `set` (change a cell's `text`, `sub` or `status`), `push`, `pop`, `shift`, `move` (a pointer), `pointer` (add one), `unpointer`. `note` is the caption. Statuses colour cells and pointers (`green`, `yellow`, `red`, `blue`). Use it for Kafka offsets and consumer lag, connection pool slots, queues, LRU order, consistent hashing.
+
 ## What the pipeline guarantees
 
 - **Validation first**: unknown ids, bad highlight lines, wrong cell counts, grid-cell collisions, unmatched or out-of-order
@@ -65,7 +84,7 @@ Matrix rows reveal one by one; give a row a `trigger` phrase, or they are spread
 
 ## Tests
 
-`python3 -m pytest tests -q` covers alignment with spelling differences, trigger search, validation and chapters.
+`python3 -m pytest tests -q` covers alignment with spelling differences, trigger search, validation (including every layout and the `state` ops) and chapters. `npm run test:ts` checks the state-animation model, and `npm run typecheck` the TypeScript.
 
 ## Screenshots
 
